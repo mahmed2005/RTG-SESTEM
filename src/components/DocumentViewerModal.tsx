@@ -3,11 +3,6 @@ import { printService, PrintableDocument } from "../services/printHelper";
 import { soundFx } from "../services/soundEffects";
 import { motion, AnimatePresence } from "motion/react";
 import { ShareModal } from "./ShareModal";
-import {
-  htmlElementToImageBlob,
-  htmlElementToPdfBlob,
-  shareFileOrDownload,
-} from "../services/shareHelper";
 
 export const DocumentViewerModal: React.FC = () => {
   const [doc, setDoc] = useState<PrintableDocument | null>(null);
@@ -212,7 +207,6 @@ export const DocumentViewerModal: React.FC = () => {
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
         title={`مشاركة: ${doc.title}`}
-        targetElementId="active-document-content"
         htmlContent={doc.html}
         fileName={doc.title}
         initialTab={shareModalTab}

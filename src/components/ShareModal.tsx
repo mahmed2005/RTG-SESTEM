@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { soundFx } from "../services/soundEffects";
 import { Order } from "../types";
@@ -51,19 +51,40 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [customPhone, setCustomPhone] = useState(recipientPhone || "");
   const [activeTab, setActiveTab] = useState<"image" | "pdf" | "whatsapp">(initialTab);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isPreparingPreview, setIsPreparingPreview] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusType, setStatusType] = useState<"success" | "info" | "error">("success");
   const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
   const [cachedImageBlob, setCachedImageBlob] = useState<Blob | null>(null);
   const [cachedPdfBlob, setCachedPdfBlob] = useState<Blob | null>(null);
   const [copied, setCopied] = useState(false);
 
+  const imagePromiseRef = useRef<Promise<Blob> | null>(null);
+  const pdfPromiseRef = useRef<Promise<Blob> | null>(null);
+  const previewBlobUrlRef = useRef<string | null>(null);
+
+  const updatePreviewUrl = (nextUrl: string | null) => {
+    if (previewBlobUrlRef.current && previewBlobUrlRef.current !== nextUrl) {
+      URL.revokeObjectURL(previewBlobUrlRef.current);
+      previewBlobUrlRef.current = null;
+    }
+    if (nextUrl && nextUrl.startsWith("blob:")) {
+      previewBlobUrlRef.current = nextUrl;
+    }
+    setPreviewDataUrl(nextUrl);
+  };
+
   // Generate Image and PDF previews in parallel when modal opens
   useEffect(() => {
     if (!isOpen) {
-      setPreviewDataUrl(null);
+      updatePreviewUrl(null);
       setCachedImageBlob(null);
       setCachedPdfBlob(null);
       setStatusMessage(null);
+      setStatusType("success");
+      setIsPreparingPreview(false);
+      imagePromiseRef.current = null;
+      pdfPromiseRef.current = null;
       return;
     }
 
@@ -73,53 +94,88 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
     let isMounted = true;
 
-    const preparePreview = async () => {
-      try {
-        if (order) {
-          // Instant pure-canvas invoice generation (<5ms)
-          const { blob, dataUrl } = await generateInvoiceImage(order, shopName);
-          if (isMounted) {
-            setCachedImageBlob(blob);
-            setPreviewDataUrl(dataUrl);
-          }
-
-          // Pre-generate PDF in background
-          generateInvoicePdf(order, shopName)
-            .then((pdfRes) => {
-              if (isMounted) setCachedPdfBlob(pdfRes.blob);
-            })
-            .catch(() => {});
-        } else if (targetElementId) {
-          const el = document.getElementById(targetElementId);
-          if (el) {
-            const blob = await htmlElementToImageBlob(el);
-            const dataUrl = URL.createObjectURL(blob);
-            if (isMounted) {
-              setCachedImageBlob(blob);
-              setPreviewDataUrl(dataUrl);
-            }
-
-            htmlElementToPdfBlob(el, title)
-              .then((pdfBlob) => {
-                if (isMounted) setCachedPdfBlob(pdfBlob);
-              })
-              .catch(() => {});
-          }
-        } else if (htmlContent) {
-          const { blob, dataUrl } = await htmlStringToImageBlob(htmlContent, 720);
-          if (isMounted) {
-            setCachedImageBlob(blob);
-            setPreviewDataUrl(dataUrl);
-          }
-
-          htmlStringToPdfBlob(htmlContent, title)
-            .then((pdfRes) => {
-              if (isMounted) setCachedPdfBlob(pdfRes.blob);
-            })
-            .catch(() => {});
+    const createImagePromise = async (): Promise<Blob> => {
+      if (order) {
+        const { blob, dataUrl } = await generateInvoiceImage(order, shopName);
+        if (isMounted) {
+          setCachedImageBlob(blob);
+          updatePreviewUrl(dataUrl);
         }
+        return blob;
+      }
+
+      if (htmlContent) {
+        const { blob, dataUrl } = await htmlStringToImageBlob(htmlContent);
+        if (isMounted) {
+          setCachedImageBlob(blob);
+          updatePreviewUrl(dataUrl);
+        }
+        return blob;
+      }
+
+      if (targetElementId) {
+        const el = document.getElementById(targetElementId);
+        if (el) {
+          const blob = await htmlElementToImageBlob(el);
+          const dataUrl = URL.createObjectURL(blob);
+          if (isMounted) {
+            setCachedImageBlob(blob);
+            updatePreviewUrl(dataUrl);
+          }
+          return blob;
+        }
+      }
+
+      throw new Error("لا يوجد محتوى متاح لإنشاء الصورة");
+    };
+
+    const createPdfPromise = async (): Promise<Blob> => {
+      if (order) {
+        const { blob } = await generateInvoicePdf(order, shopName);
+        if (isMounted) setCachedPdfBlob(blob);
+        return blob;
+      }
+
+      if (htmlContent) {
+        const { blob } = await htmlStringToPdfBlob(htmlContent, title);
+        if (isMounted) setCachedPdfBlob(blob);
+        return blob;
+      }
+
+      if (targetElementId) {
+        const el = document.getElementById(targetElementId);
+        if (el) {
+          const blob = await htmlElementToPdfBlob(el, title);
+          if (isMounted) setCachedPdfBlob(blob);
+          return blob;
+        }
+      }
+
+      throw new Error("لا يوجد محتوى متاح لإنشاء ملف PDF");
+    };
+
+    const preparePreview = async () => {
+      setIsPreparingPreview(true);
+      try {
+        const imgTask = createImagePromise();
+        imagePromiseRef.current = imgTask;
+        await imgTask;
+
+        const pdfTask = createPdfPromise();
+        pdfPromiseRef.current = pdfTask;
+        await pdfTask.catch((pdfErr) => {
+          console.warn("Background PDF prep error:", pdfErr);
+        });
       } catch (err) {
         console.warn("Preview prep error:", err);
+        if (isMounted) {
+          setStatusType("error");
+          setStatusMessage("تعذر تجهيز المعاينة تلقائياً؛ اضغط على حفظ أو تنزيل PDF لإعادة المحاولة.");
+        }
+      } finally {
+        if (isMounted) {
+          setIsPreparingPreview(false);
+        }
       }
     };
 
@@ -127,26 +183,50 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
     return () => {
       isMounted = false;
+      if (previewBlobUrlRef.current) {
+        URL.revokeObjectURL(previewBlobUrlRef.current);
+        previewBlobUrlRef.current = null;
+      }
     };
   }, [isOpen, order, targetElementId, htmlContent, shopName, initialTab, title]);
 
+  useEffect(() => {
+    setCustomPhone(recipientPhone || "");
+  }, [recipientPhone]);
+
   if (!isOpen) return null;
 
-  const baseFileName =
-    fileName || (order ? `فاتورة-${order.id}` : "تقرير-مبيعات-RTG");
+  const baseFileName = (
+    fileName || (order ? `فاتورة-${order.id}` : "تقرير-مبيعات-RTG")
+  ).replace(/[\\/:*?"<>|]/g, "-");
 
   const effectiveShareText =
     shareText ||
     (order ? generateOrderShareText(order, shopName) : `📊 ${title} - ${shopName}`);
 
-  // Helper to get or generate Image Blob
+  // Helper to get or generate Image Blob (awaits any in-flight prep task first)
   const getImageBlob = async (): Promise<Blob> => {
     if (cachedImageBlob) return cachedImageBlob;
+    if (imagePromiseRef.current) {
+      try {
+        const ready = await imagePromiseRef.current;
+        if (ready) return ready;
+      } catch {
+        // Retry fresh generation below
+      }
+    }
 
     if (order) {
       const { blob, dataUrl } = await generateInvoiceImage(order, shopName);
       setCachedImageBlob(blob);
-      setPreviewDataUrl(dataUrl);
+      updatePreviewUrl(dataUrl);
+      return blob;
+    }
+
+    if (htmlContent) {
+      const { blob, dataUrl } = await htmlStringToImageBlob(htmlContent);
+      setCachedImageBlob(blob);
+      updatePreviewUrl(dataUrl);
       return blob;
     }
 
@@ -154,27 +234,36 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       const el = document.getElementById(targetElementId);
       if (el) {
         const blob = await htmlElementToImageBlob(el);
+        const dataUrl = URL.createObjectURL(blob);
         setCachedImageBlob(blob);
+        updatePreviewUrl(dataUrl);
         return blob;
       }
-    }
-
-    if (htmlContent) {
-      const { blob, dataUrl } = await htmlStringToImageBlob(htmlContent, 720);
-      setCachedImageBlob(blob);
-      setPreviewDataUrl(dataUrl);
-      return blob;
     }
 
     throw new Error("لا يوجد محتوى متاح لإنشاء الصورة");
   };
 
-  // Helper to get or generate PDF Blob
+  // Helper to get or generate PDF Blob (awaits any in-flight prep task first)
   const getPdfBlob = async (): Promise<Blob> => {
     if (cachedPdfBlob) return cachedPdfBlob;
+    if (pdfPromiseRef.current) {
+      try {
+        const ready = await pdfPromiseRef.current;
+        if (ready) return ready;
+      } catch {
+        // Retry fresh generation below
+      }
+    }
 
     if (order) {
       const { blob } = await generateInvoicePdf(order, shopName);
+      setCachedPdfBlob(blob);
+      return blob;
+    }
+
+    if (htmlContent) {
+      const { blob } = await htmlStringToPdfBlob(htmlContent, title);
       setCachedPdfBlob(blob);
       return blob;
     }
@@ -188,13 +277,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       }
     }
 
-    if (htmlContent) {
-      const { blob } = await htmlStringToPdfBlob(htmlContent, title);
-      setCachedPdfBlob(blob);
-      return blob;
-    }
-
-    throw new Error("لا يوجد محتوى متاح لإنشاء الـ PDF");
+    throw new Error("لا يوجد محتوى متاح لإنشاء ملف PDF");
   };
 
   // 1. Mobile Native Share Sheet (Triggers phone's system share menu)
@@ -202,6 +285,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     try {
       soundFx.playClick();
       setIsProcessing(true);
+      setStatusType("info");
       setStatusMessage("جاري فتح قائمة المشاركة بالهاتف...");
 
       let blob: Blob;
@@ -226,25 +310,33 @@ export const ShareModal: React.FC<ShareModalProps> = ({
         effectiveShareText
       );
 
+      if (res.cancelled) {
+        setStatusMessage(null);
+        return;
+      }
+
       soundFx.playSuccess();
       if (res.sharedViaNative) {
+        setStatusType("success");
         setStatusMessage("✓ تم فتح قائمة المشاركة بالهاتف بنجاح");
+      } else if (type === "image") {
+        const copiedOk = await copyImageBlobToClipboard(blob);
+        setStatusType("success");
+        setStatusMessage(
+          copiedOk
+            ? "✓ تم تنزيل الصورة ونسخها للحافظة تلقائياً! يمكنك لصقها في واتساب أو أي تطبيق."
+            : "✓ تم تنزيل الصورة! يمكنك مشاركتها عبر الأزرار أدناه 👇"
+        );
       } else {
-        if (type === "image") {
-          copyImageBlobToClipboard(blob).then((copiedOk) => {
-            if (copiedOk) {
-              setStatusMessage("✓ تم نسخ صورة الفاتورة وحفظها! يمكنك لصقها الآن في واتساب أو أي تطبيق.");
-            } else {
-              setStatusMessage("✓ تم تنزيل الصورة! يمكنك مشاركتها عبر الأزرار أدناه 👇");
-            }
-          });
-        } else {
-          setStatusMessage("✓ تم تنزيل ملف الـ PDF بجهازك! يمكنك إرساله للمستلم عبر التطبيقات أدناه 👇");
-        }
+        setStatusType("success");
+        setStatusMessage(
+          "✓ تم تنزيل ملف الـ PDF بجهازك! يمكنك إرساله للمستلم عبر التطبيقات أدناه 👇"
+        );
       }
     } catch (err) {
       console.error("Native share error:", err);
-      setStatusMessage("اختر التطبيق المطلوب للمشاركة من الأزرار المباشرة أدناه 👇");
+      setStatusType("error");
+      setStatusMessage("تعذر إنشاء الملف للمشاركة، حاول الضغط على زر التنزيل أدناه.");
     } finally {
       setIsProcessing(false);
     }
@@ -257,9 +349,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       setIsProcessing(true);
       const blob = cachedImageBlob || (await getImageBlob());
       downloadBlob(blob, `${baseFileName}.png`);
+      setStatusType("success");
       setStatusMessage("✓ تم حفظ الصورة في المعرض والتنزيلات بنجاح!");
-    } catch {
-      setStatusMessage("فشل حفظ الصورة");
+    } catch (err) {
+      console.error("Save PNG error:", err);
+      setStatusType("error");
+      setStatusMessage("فشل حفظ الصورة — تأكد من اكتمال بيانات التقرير وحاول مجدداً");
     } finally {
       setIsProcessing(false);
     }
@@ -274,12 +369,18 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       const success = await copyImageBlobToClipboard(blob);
       if (success) {
         soundFx.playSuccess();
-        setStatusMessage("✓ تم نسخ صورة الفاتورة للحافظة! يمكنك الآن لصقها (Paste) في محادثة واتساب أو أي تطبيق.");
+        setStatusType("success");
+        setStatusMessage(
+          "✓ تم نسخ الصورة للحافظة! يمكنك الآن لصقها (Paste) في واتساب أو أي تطبيق."
+        );
       } else {
         downloadBlob(blob, `${baseFileName}.png`);
-        setStatusMessage("✓ تم حفظ الصورة في التنزيلات والمعرض!");
+        setStatusType("info");
+        setStatusMessage("✓ المتصفح لا يدعم نسخ الصور مباشرة، لذا تم تنزيل الصورة على جهازك!");
       }
-    } catch {
+    } catch (err) {
+      console.error("Copy PNG error:", err);
+      setStatusType("error");
       setStatusMessage("تعذر نسخ الصورة تلقائياً");
     } finally {
       setIsProcessing(false);
@@ -293,46 +394,203 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       setIsProcessing(true);
       const blob = cachedPdfBlob || (await getPdfBlob());
       downloadBlob(blob, `${baseFileName}.pdf`);
+      setStatusType("success");
       setStatusMessage("✓ تم تنزيل ملف الـ PDF بنجاح!");
-    } catch {
-      setStatusMessage("فشل تنزيل ملف الـ PDF");
+    } catch (err) {
+      console.error("Save PDF error:", err);
+      setStatusType("error");
+      setStatusMessage("فشل إنشاء أو تنزيل ملف الـ PDF");
     } finally {
       setIsProcessing(false);
     }
   };
 
-  // 5. WhatsApp share (with text and image preparation)
+  // 5. WhatsApp share (respects current tab: PDF downloads PDF, Image/WhatsApp prepares PNG)
   const handleWhatsAppShare = async () => {
     soundFx.playSuccess();
+    setIsProcessing(true);
     try {
-      if (cachedImageBlob) {
-        downloadBlob(cachedImageBlob, `${baseFileName}.png`);
-        await copyImageBlobToClipboard(cachedImageBlob).catch(() => {});
+      if (activeTab === "pdf" && !customPhone) {
+        const pdfBlob = cachedPdfBlob || (await getPdfBlob());
+        const canNative =
+          typeof navigator !== "undefined" &&
+          typeof File !== "undefined" &&
+          typeof navigator.canShare === "function" &&
+          navigator.canShare({
+            files: [new File([pdfBlob], `${baseFileName}.pdf`, { type: "application/pdf" })],
+          });
+
+        if (canNative) {
+          const res = await shareFileOrDownload(
+            pdfBlob,
+            `${baseFileName}.pdf`,
+            "application/pdf",
+            title,
+            effectiveShareText
+          );
+          if (res.cancelled) return;
+          if (res.sharedViaNative) {
+            setStatusType("success");
+            setStatusMessage("✓ اختر واتساب من القائمة لإرسال ملف الـ PDF مباشرة!");
+            return;
+          }
+        } else {
+          downloadBlob(pdfBlob, `${baseFileName}.pdf`);
+          shareViaWhatsApp(effectiveShareText, customPhone);
+        }
+        setStatusType("success");
+        setStatusMessage("✓ تم تنزيل ملف PDF وفتح واتساب لإرفاقه بالمحادثة.");
+        return;
       }
-    } catch {}
-    shareViaWhatsApp(effectiveShareText, customPhone);
-    setStatusMessage("✓ تم فتح واتساب وتجهيز الصورة للمحادثة!");
-  };
 
-  // 6. Facebook share
-  const handleFacebookShare = () => {
-    soundFx.playClick();
-    if (cachedImageBlob) {
-      downloadBlob(cachedImageBlob, `${baseFileName}.png`);
+      const imgBlob = cachedImageBlob || (await getImageBlob());
+      downloadBlob(imgBlob, `${baseFileName}.png`);
+      shareViaWhatsApp(effectiveShareText, customPhone);
+      const copiedOk = await copyImageBlobToClipboard(imgBlob);
+      setStatusType("success");
+      setStatusMessage(
+        copiedOk
+          ? "✓ تم فتح واتساب وتنزيل ونسخ الصورة للمحادثة!"
+          : "✓ تم فتح واتساب وتنزيل الصورة بجهازك لإرفاقها!"
+      );
+    } catch (err) {
+      console.error("WhatsApp share error:", err);
+      shareViaWhatsApp(effectiveShareText, customPhone);
+      setStatusType("info");
+      setStatusMessage("تم فتح واتساب بالنص الملخص.");
+    } finally {
+      setIsProcessing(false);
     }
-    shareViaFacebook(effectiveShareText);
   };
 
-  // 7. Telegram share
-  const handleTelegramShare = () => {
+  // 6. Instagram share (Native mobile share sheet with PNG when supported, or download + clipboard copy)
+  const handleInstagramShare = async () => {
     soundFx.playClick();
-    if (cachedImageBlob) {
-      downloadBlob(cachedImageBlob, `${baseFileName}.png`);
+    setIsProcessing(true);
+    try {
+      const imgBlob = cachedImageBlob || (await getImageBlob());
+      const res = await shareFileOrDownload(
+        imgBlob,
+        `${baseFileName}.png`,
+        "image/png",
+        title,
+        effectiveShareText
+      );
+      if (res.cancelled) return;
+
+      if (res.sharedViaNative) {
+        soundFx.playSuccess();
+        setStatusType("success");
+        setStatusMessage("✓ تم فتح قائمة المشاركة؛ اختر إنستجرام لإرسال الصورة.");
+      } else {
+        const copiedOk = await copyImageBlobToClipboard(imgBlob);
+        soundFx.playSuccess();
+        setStatusType("success");
+        setStatusMessage(
+          copiedOk
+            ? "✓ تم تنزيل الصورة ونسخها للحافظة تلقائياً؛ الصقها أو أرفقها مباشرة في إنستجرام."
+            : "✓ تم تنزيل الصورة على جهازك؛ أرفقها من المعرض في إنستجرام."
+        );
+      }
+    } catch (err) {
+      console.error("Instagram share error:", err);
+      setStatusType("error");
+      setStatusMessage("تعذر تجهيز الصورة لمشاركة إنستجرام");
+    } finally {
+      setIsProcessing(false);
     }
-    shareViaTelegram(effectiveShareText);
   };
 
-  // 8. Copy Text Summary
+  // 7. Facebook share (Native mobile share sheet with PNG when supported, or download + clipboard copy + web dialog)
+  const handleFacebookShare = async () => {
+    soundFx.playClick();
+    setIsProcessing(true);
+    try {
+      const imgBlob = cachedImageBlob || (await getImageBlob());
+      const file =
+        typeof File !== "undefined"
+          ? new File([imgBlob], `${baseFileName}.png`, { type: "image/png" })
+          : null;
+      const canNative =
+        Boolean(file) &&
+        typeof navigator !== "undefined" &&
+        typeof navigator.canShare === "function" &&
+        navigator.canShare({ files: [file as File] });
+
+      if (canNative) {
+        const res = await shareFileOrDownload(
+          imgBlob,
+          `${baseFileName}.png`,
+          "image/png",
+          title,
+          effectiveShareText
+        );
+        if (res.cancelled) return;
+        if (res.sharedViaNative) {
+          soundFx.playSuccess();
+          setStatusType("success");
+          setStatusMessage("✓ تم فتح قائمة المشاركة؛ اختر فيسبوك لنشر الصورة.");
+          return;
+        }
+      }
+
+      downloadBlob(imgBlob, `${baseFileName}.png`);
+      shareViaFacebook(effectiveShareText);
+      const copiedOk = await copyImageBlobToClipboard(imgBlob);
+      soundFx.playSuccess();
+      setStatusType("success");
+      setStatusMessage(
+        copiedOk
+          ? "✓ تم تنزيل الصورة ونسخها للحافظة؛ يمكنك لصقها أو إرفاقها في منشور فيسبوك."
+          : "✓ تم تنزيل الصورة وفتح فيسبوك؛ أرفق الصورة المحفوظة مع المنشور."
+      );
+    } catch (err) {
+      console.error("Facebook share error:", err);
+      shareViaFacebook(effectiveShareText);
+      setStatusType("info");
+      setStatusMessage("تم فتح فيسبوك بمشاركة النص.");
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // 8. Telegram share (respects PDF vs PNG tab cleanly)
+  const handleTelegramShare = async () => {
+    soundFx.playClick();
+    setIsProcessing(true);
+    try {
+      if (activeTab === "pdf") {
+        const pdfBlob = cachedPdfBlob || (await getPdfBlob());
+        downloadBlob(pdfBlob, `${baseFileName}.pdf`);
+        shareViaTelegram(effectiveShareText);
+        soundFx.playSuccess();
+        setStatusType("success");
+        setStatusMessage("✓ تم تنزيل ملف PDF وفتح تيليجرام لإرفاقه بالمحادثة.");
+        return;
+      }
+
+      const imgBlob = cachedImageBlob || (await getImageBlob());
+      downloadBlob(imgBlob, `${baseFileName}.png`);
+      shareViaTelegram(effectiveShareText);
+      const copiedOk = await copyImageBlobToClipboard(imgBlob);
+      soundFx.playSuccess();
+      setStatusType("success");
+      setStatusMessage(
+        copiedOk
+          ? "✓ تم تنزيل الصورة ونسخها للحافظة وفتح تيليجرام."
+          : "✓ تم تنزيل الصورة وفتح تيليجرام لإرسالها."
+      );
+    } catch (err) {
+      console.error("Telegram share error:", err);
+      shareViaTelegram(effectiveShareText);
+      setStatusType("info");
+      setStatusMessage("تم فتح تيليجرام بالنص الملخص.");
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // 9. Copy Text Summary
   const handleCopyText = async () => {
     soundFx.playClick();
     const ok = await copyTextToClipboard(effectiveShareText);
@@ -340,7 +598,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       soundFx.playSuccess();
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
-      setStatusMessage("✓ تم نسخ نص الفاتورة للحافظة");
+      setStatusType("success");
+      setStatusMessage("✓ تم نسخ النص للحافظة");
     }
   };
 
@@ -426,9 +685,23 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             <motion.div
               initial={{ opacity: 0, y: -5 }}
               animate={{ opacity: 1, y: 0 }}
-              className="p-2.5 rounded-xl bg-[#c5834e]/10 border border-[#c5834e]/20 text-xs font-bold text-[#c5834e] flex items-center gap-2 shrink-0"
+              className={`p-2.5 rounded-xl border text-xs font-bold flex items-center gap-2 shrink-0 ${
+                statusType === "error"
+                  ? "bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-400"
+                  : statusType === "info"
+                    ? "bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300"
+                    : "bg-[#c5834e]/10 border-[#c5834e]/20 text-[#c5834e]"
+              }`}
             >
-              <i className="fa-solid fa-circle-check text-emerald-500"></i>
+              <i
+                className={`fa-solid ${
+                  statusType === "error"
+                    ? "fa-triangle-exclamation text-rose-500"
+                    : statusType === "info"
+                      ? "fa-circle-info text-amber-500"
+                      : "fa-circle-check text-emerald-500"
+                }`}
+              ></i>
               <span>{statusMessage}</span>
             </motion.div>
           )}
@@ -479,9 +752,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     <motion.button
                       whileHover={{ scale: 1.03 }}
                       whileTap={{ scale: 0.97 }}
-                      onClick={handleCopyImage}
-                      className="p-2.5 rounded-xl bg-gradient-to-tr from-amber-500 via-pink-600 to-purple-600 text-white text-xs font-bold flex flex-col items-center justify-center gap-1 shadow-md shadow-pink-500/20 cursor-pointer transition-all"
-                      title="نسخ الصورة وحفظها للصقها في إنستجرام"
+                      onClick={handleInstagramShare}
+                      disabled={isProcessing}
+                      className="p-2.5 rounded-xl bg-gradient-to-tr from-amber-500 via-pink-600 to-purple-600 text-white text-xs font-bold flex flex-col items-center justify-center gap-1 shadow-md shadow-pink-500/20 cursor-pointer transition-all disabled:opacity-50"
+                      title="مشاركة الصورة عبر إنستجرام أو حفظها ونسخها تلقائياً"
                     >
                       <i className="fa-brands fa-instagram text-lg"></i>
                       <span>إنستجرام</span>
@@ -538,6 +812,13 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 </div>
 
                 {/* 4. Live Image Preview & Long-Press Helper */}
+                {isPreparingPreview && !previewDataUrl && (
+                  <div className="bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2c323f] rounded-2xl p-4 flex items-center justify-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+                    <i className="fa-solid fa-spinner fa-spin text-[#c5834e]"></i>
+                    <span>جاري تجهيز معاينة التقرير وملف PDF...</span>
+                  </div>
+                )}
+
                 {previewDataUrl && (
                   <div className="bg-slate-50 dark:bg-[#181c22] border border-slate-200 dark:border-[#2c323f] rounded-2xl p-3 space-y-2">
                     <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300 font-bold">
@@ -553,7 +834,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     <div className="flex justify-center bg-white dark:bg-black/40 rounded-xl p-2 border border-slate-200 dark:border-slate-800 max-h-56 overflow-y-auto">
                       <img
                         src={previewDataUrl}
-                        alt="معاينة الفاتورة"
+                        alt="معاينة التقرير"
                         className="w-full max-w-sm rounded-lg shadow-sm object-contain select-all"
                         loading="eager"
                       />
