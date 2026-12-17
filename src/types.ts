@@ -33,6 +33,117 @@ export interface Order {
   returnNote?: string;
   cartItems?: CartItem[];
   cashierName?: string;
+  transactionId?: string;
+  closedDayOverrideReason?: string;
+}
+
+export type ExpenseCategory =
+  | "تشغيل"
+  | "نقل وتوصيل"
+  | "فواتير وخدمات"
+  | "صيانة ومستلزمات"
+  | "أخرى";
+
+export interface ExpenseEditLog {
+  editedAt: string;
+  editedByName: string;
+  editedByRole: "admin" | "employee";
+  previousAmount: number;
+  newAmount: number;
+  previousCategory: ExpenseCategory | string;
+  newCategory: ExpenseCategory | string;
+  previousNote: string;
+  newNote: string;
+  overrideReason?: string;
+}
+
+export interface Expense {
+  id: string;
+  transactionId: string;
+  date: string; // YYYY-MM-DD
+  timestamp: string; // Display date-time
+  amount: number;
+  category: ExpenseCategory | string;
+  note: string; // "فيمَ تم صرف المبلغ؟"
+  recordedByName: string;
+  recordedByAccount: string;
+  recordedByRole: "admin" | "employee";
+  recordedDuringClose?: boolean;
+  updatedAt?: string;
+  editHistory: ExpenseEditLog[];
+}
+
+export interface DailyClosingOverrideLog {
+  at: string;
+  byName: string;
+  byAccount: string;
+  action: "إعادة فتح اليوم" | "تعديل مصروف بعد الإغلاق" | "تعديل عملية يوم مغلق";
+  reason: string;
+}
+
+export interface DailyClosingExpenseSnapshot {
+  id: string;
+  amount: number;
+  category: string;
+  note: string;
+  recordedByName: string;
+}
+
+export interface DailyClosing {
+  id: string;
+  transactionId: string;
+  date: string; // YYYY-MM-DD
+  closedAt: string;
+  closedByName: string;
+  closedByAccount: string;
+  closedByRole: "admin" | "employee";
+  status: "مغلق" | "مفتوح";
+  grossSales: number;
+  netSales: number;
+  salesNetProfit: number;
+  invoicesCount: number;
+  returnsCount: number;
+  returnsTotal: number;
+  totalExpenses: number;
+  netFinancialResult: number; // salesNetProfit - totalExpenses
+  expensesSnapshot: DailyClosingExpenseSnapshot[];
+  overrideLogs: DailyClosingOverrideLog[];
+}
+
+export type OutboxOperationType =
+  | "addOrder"
+  | "refundOrder"
+  | "updateStatus"
+  | "saveProduct"
+  | "restockProduct"
+  | "deleteProduct"
+  | "saveDebt"
+  | "deleteDebt"
+  | "addExpense"
+  | "updateExpense"
+  | "closeDay"
+  | "reopenDay";
+
+export interface OutboxOperation {
+  id: string;
+  transactionId: string;
+  type: OutboxOperationType;
+  label: string;
+  payload: Record<string, any>;
+  createdAt: string;
+  attempts: number;
+  lastError?: string;
+}
+
+export type CloudHealthStatus = "online" | "offline" | "syncing" | "pending";
+
+export interface CloudHealthState {
+  status: CloudHealthStatus;
+  browserOnline: boolean;
+  cloudReachable: boolean;
+  lastVerifiedAt?: string;
+  pendingCount: number;
+  lastError?: string;
 }
 
 export type StorePermission = "pos" | "orders" | "inventory" | "dashboard" | "debts";
@@ -82,6 +193,7 @@ export type ActiveTab =
   | "orders"
   | "inventory"
   | "dashboard"
+  | "daily_reports"
   | "debts"
   | "users_management";
 
@@ -124,4 +236,5 @@ export interface MasterSettings {
   systemCode?: string;
   masterScriptUrl?: string;
 }
+
 

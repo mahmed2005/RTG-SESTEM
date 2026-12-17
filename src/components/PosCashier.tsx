@@ -1,19 +1,23 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import { ProductsMap, CartItem, Order, UserSession } from "../types";
 import { soundFx } from "../services/soundEffects";
 import { motion, AnimatePresence } from "motion/react";
 import { ShareModal } from "./ShareModal";
 import { generateOrderShareText, isTodayOrder, isOrderBelongsToUser } from "../services/shareHelper";
+import { generateTransactionId } from "../services/syncQueueService";
 
 interface PosCashierProps {
   products: ProductsMap;
-  onOrderCreated: (order: Order, updatedProducts: ProductsMap) => void;
+  onOrderCreated: (order: Order, updatedProducts: ProductsMap) => Promise<void> | void;
   showToast: (msg: string, type?: "success" | "error" | "info") => void;
   onOpenPrintModal: (order: Order) => void;
   cashierName?: string;
   currentUser?: UserSession | null;
   orders?: Order[];
   shopName?: string;
+  isDayClosed?: boolean;
+  todayDateStr?: string;
+  onOwnerReopenDay?: (reason: string) => Promise<void> | void;
 }
 
 export const PosCashier: React.FC<PosCashierProps> = ({
@@ -25,6 +29,9 @@ export const PosCashier: React.FC<PosCashierProps> = ({
   currentUser,
   orders = [],
   shopName,
+  isDayClosed = false,
+  todayDateStr,
+  onOwnerReopenDay,
 }) => {
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -40,8 +47,14 @@ export const PosCashier: React.FC<PosCashierProps> = ({
   const [paidAmount, setPaidAmount] = useState<string>("");
   const [isShiftModalOpen, setIsShiftModalOpen] = useState(false);
   const [selectedOrderToShare, setSelectedOrderToShare] = useState<Order | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+  const [reopenDialogOpen, setReopenDialogOpen] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
+  const [isReopening, setIsReopening] = useState(false);
 
   const isEmployee = currentUser?.role === "employee";
+  const isOwner = currentUser?.role === "admin";
 
   // Determine effective cashier name clearly (e.g. "محمد (المالك)" or employee name)
   const effectiveCashierName = useMemo(() => {
@@ -109,7 +122,7 @@ export const PosCashier: React.FC<PosCashierProps> = ({
           code: barcode,
           name: prod.name,
           price: prod.price,
-          cost: prod.cost,
+          cost: isEmployee ? 0 : prod.cost,
           qty: 1,
         },
       ];
@@ -156,79 +169,98 @@ export const PosCashier: React.FC<PosCashierProps> = ({
   const parsedPaid = parseFloat(paidAmount) || 0;
   const change = parsedPaid > 0 ? parsedPaid - cartTotal : 0;
 
-  const handleSubmitOrder = () => {
+  const handleSubmitOrder = async () => {
+    if (isDayClosed) {
+      soundFx.playWarning();
+      showToast("اليوم المالي مغلق! لا يمكن تسجيل فواتير جديدة قبل إعادة فتح اليوم من المالك", "error");
+      return;
+    }
+
+    if (isSubmittingRef.current) {
+      return;
+    }
+
     if (cart.length === 0) {
       soundFx.playWarning();
       showToast("السلة فارغة! أضف منتجاً أولاً للمتابعة", "error");
       return;
     }
 
-    soundFx.playCashRegister();
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
 
-    let netProfit = 0;
-    const parts: string[] = [];
+    try {
+      soundFx.playCashRegister();
 
-    cart.forEach((item) => {
-      netProfit += (item.price - item.cost) * item.qty;
-      parts.push(`${item.qty}x [${item.code}] ${item.name}`);
-    });
+      let netProfit = 0;
+      const parts: string[] = [];
 
-    const invoiceId = "INV-" + Date.now().toString().slice(-6);
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, "0");
-    const d = String(now.getDate()).padStart(2, "0");
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
-    const ss = String(now.getSeconds()).padStart(2, "0");
-    const dateStr = `${y}/${m}/${d} ${hh}:${mm}:${ss}`;
+      cart.forEach((item) => {
+        netProfit += (item.price - item.cost) * item.qty;
+        parts.push(`${item.qty}x [${item.code}] ${item.name}`);
+      });
 
-    // Update inventory stocks immediately
-    const updatedProducts: ProductsMap = { ...products };
-    cart.forEach((item) => {
-      if (updatedProducts[item.code]) {
-        updatedProducts[item.code] = {
-          ...updatedProducts[item.code],
-          qty: Math.max(0, updatedProducts[item.code].qty - item.qty),
-        };
-      }
-    });
+      const txnId = generateTransactionId("ORD");
+      const invoiceId = "INV-" + Date.now().toString().slice(-6);
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const d = String(now.getDate()).padStart(2, "0");
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      const ss = String(now.getSeconds()).padStart(2, "0");
+      const dateStr = `${y}/${m}/${d} ${hh}:${mm}:${ss}`;
 
-    // Determine initial status based on fulfillment mode
-    const initialStatus =
-      deliveryType === "فوري"
-        ? "تم التوصيل"
-        : "في الانتظار";
+      // Update inventory stocks immediately
+      const updatedProducts: ProductsMap = { ...products };
+      cart.forEach((item) => {
+        if (updatedProducts[item.code]) {
+          updatedProducts[item.code] = {
+            ...updatedProducts[item.code],
+            qty: Math.max(0, updatedProducts[item.code].qty - item.qty),
+          };
+        }
+      });
 
-    const defaultCustomerName =
-      deliveryType === "فوري" ? "زبون مباشر (استلام فوري)" : "زبون مباشر";
+      // Determine initial status based on fulfillment mode
+      const initialStatus =
+        deliveryType === "فوري"
+          ? "تم التوصيل"
+          : "في الانتظار";
 
-    const defaultArea =
-      deliveryType === "فوري" ? "استلام فوري من المحل" : "المتجر / استلام";
+      const defaultCustomerName =
+        deliveryType === "فوري" ? "زبون مباشر (استلام فوري)" : "زبون مباشر";
 
-    const newOrder: Order = {
-      id: invoiceId,
-      date: dateStr,
-      desc: parts.join(" ، "),
-      total: cartTotal,
-      profit: netProfit - Number(discountAmount || 0),
-      method: payMethod,
-      delivery: Number(deliveryFee || 0),
-      discount: Number(discountAmount || 0),
-      deliveryType: deliveryType,
-      status: initialStatus,
-      cName: enableCustomerData && customerName.trim() ? customerName.trim() : defaultCustomerName,
-      cPhone: enableCustomerData && customerPhone.trim() ? customerPhone.trim() : "غير محدد",
-      cBackup: enableCustomerData ? customerBackupPhone.trim() : "",
-      cArea: enableCustomerData && customerArea.trim() ? customerArea.trim() : defaultArea,
-      cartItems: [...cart],
-      cashierName: effectiveCashierName,
-    };
+      const defaultArea =
+        deliveryType === "فوري" ? "استلام فوري من المحل" : "المتجر / استلام";
 
-    onOrderCreated(newOrder, updatedProducts);
-    onOpenPrintModal(newOrder);
-    showToast(`✓ تم تأكيد وحفظ الفاتورة #${invoiceId} بنجاح`, "success");
-    clearCart();
+      const newOrder: Order = {
+        id: invoiceId,
+        transactionId: txnId,
+        date: dateStr,
+        desc: parts.join(" ، "),
+        total: cartTotal,
+        profit: isEmployee ? 0 : netProfit - Number(discountAmount || 0),
+        method: payMethod,
+        delivery: Number(deliveryFee || 0),
+        discount: Number(discountAmount || 0),
+        deliveryType: deliveryType,
+        status: initialStatus,
+        cName: enableCustomerData && customerName.trim() ? customerName.trim() : defaultCustomerName,
+        cPhone: enableCustomerData && customerPhone.trim() ? customerPhone.trim() : "غير محدد",
+        cBackup: enableCustomerData ? customerBackupPhone.trim() : "",
+        cArea: enableCustomerData && customerArea.trim() ? customerArea.trim() : defaultArea,
+        cartItems: [...cart],
+        cashierName: effectiveCashierName,
+      };
+
+      await onOrderCreated(newOrder, updatedProducts);
+      onOpenPrintModal(newOrder);
+      clearCart();
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const productKeys = Object.keys(products).filter((key) => {
@@ -276,6 +308,34 @@ export const PosCashier: React.FC<PosCashierProps> = ({
           </motion.button>
         </div>
       </div>
+
+      {/* Closed Day Lock Banner */}
+      {isDayClosed && (
+        <div className="bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/30 rounded-2xl p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs">
+            <i className="fa-solid fa-lock text-amber-600 dark:text-amber-400 text-sm mt-0.5"></i>
+            <div>
+              <span className="font-black text-amber-900 dark:text-amber-200 block">
+                اليوم المالي ({todayDateStr || "اليوم"}) مغلق نهائياً
+              </span>
+              <span className="text-[11px] text-amber-700 dark:text-amber-300/90">
+                {isOwner
+                  ? "لا يمكن إصدار فواتير جديدة إلا بعد إعادة فتح اليوم من قِبل المالك مع توثيق السبب."
+                  : "تم إغلاق هذا اليوم المالي. يرجى مراجعة مالك المتجر في حال الحاجة لإعادة فتح اليوم."}
+              </span>
+            </div>
+          </div>
+          {isOwner && onOwnerReopenDay && (
+            <button
+              type="button"
+              onClick={() => setReopenDialogOpen(true)}
+              className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-black cursor-pointer shrink-0"
+            >
+              إعادة فتح اليوم (للمالك)
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Products Catalog Section */}
@@ -661,12 +721,25 @@ export const PosCashier: React.FC<PosCashierProps> = ({
             <span className="text-[#c5834e] dark:text-[#e0a36e] text-base font-black font-mono">{cartTotal.toFixed(2)} د.ل</span>
           </div>
           <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.97 }}
+            whileHover={!(isSubmitting || isDayClosed) ? { scale: 1.02 } : {}}
+            whileTap={!(isSubmitting || isDayClosed) ? { scale: 0.97 } : {}}
             onClick={handleSubmitOrder}
-            className="w-full btn-brand-bronze font-bold py-3 rounded-xl shadow-lg shadow-[#c5834e]/20 text-xs transition-all flex items-center justify-center gap-2 cursor-pointer mt-1"
+            disabled={isSubmitting || isDayClosed}
+            className="w-full btn-brand-bronze disabled:opacity-50 disabled:cursor-not-allowed font-bold py-3 rounded-xl shadow-lg shadow-[#c5834e]/20 text-xs transition-all flex items-center justify-center gap-2 cursor-pointer mt-1"
           >
-            <i className="fa-solid fa-circle-check"></i> تأكيد وحفظ الفاتورة
+            {isSubmitting ? (
+              <>
+                <i className="fa-solid fa-spinner fa-spin"></i> جاري تأكيد وحفظ الفاتورة...
+              </>
+            ) : isDayClosed ? (
+              <>
+                <i className="fa-solid fa-lock"></i> اليوم مغلق — البيع متوقف
+              </>
+            ) : (
+              <>
+                <i className="fa-solid fa-circle-check"></i> تأكيد وحفظ الفاتورة
+              </>
+            )}
           </motion.button>
         </div>
       </div>
@@ -808,6 +881,58 @@ export const PosCashier: React.FC<PosCashierProps> = ({
               : undefined
           }
         />
+      )}
+
+      {/* Owner-only Reopen Closed Day Dialog */}
+      {reopenDialogOpen && (
+        <div
+          className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-[90] flex items-center justify-center p-4"
+          dir="rtl"
+        >
+          <div className="bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#2c323f] rounded-2xl p-5 w-full max-w-md space-y-4 shadow-2xl">
+            <h4 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+              <i className="fa-solid fa-lock-open text-amber-500"></i>
+              إعادة فتح اليوم المالي ({todayDateStr})
+            </h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              سيتم توثيق اسم المالك وسبب إعادة الفتح في سجل المراجعة.
+            </p>
+            <textarea
+              rows={3}
+              value={reopenReason}
+              onChange={(e) => setReopenReason(e.target.value)}
+              placeholder="اكتب سبب إعادة فتح اليوم..."
+              className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white outline-none focus:border-amber-500"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isReopening || !reopenReason.trim()}
+                onClick={async () => {
+                  if (!onOwnerReopenDay || !reopenReason.trim()) return;
+                  setIsReopening(true);
+                  try {
+                    await onOwnerReopenDay(reopenReason.trim());
+                    setReopenDialogOpen(false);
+                    setReopenReason("");
+                  } finally {
+                    setIsReopening(false);
+                  }
+                }}
+                className="py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-black cursor-pointer"
+              >
+                {isReopening ? "جاري التنفيذ..." : "تأكيد إعادة الفتح"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setReopenDialogOpen(false)}
+                className="py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-bold cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

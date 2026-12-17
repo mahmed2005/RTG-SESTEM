@@ -11,7 +11,6 @@ import {
   htmlElementToPdfBlob,
   shareFileOrDownload,
   shareViaWhatsApp,
-  shareViaTelegram,
   shareViaFacebook,
   generateOrderShareText,
   downloadBlob,
@@ -554,43 +553,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     }
   };
 
-  // 8. Telegram share (respects PDF vs PNG tab cleanly)
-  const handleTelegramShare = async () => {
-    soundFx.playClick();
-    setIsProcessing(true);
-    try {
-      if (activeTab === "pdf") {
-        const pdfBlob = cachedPdfBlob || (await getPdfBlob());
-        downloadBlob(pdfBlob, `${baseFileName}.pdf`);
-        shareViaTelegram(effectiveShareText);
-        soundFx.playSuccess();
-        setStatusType("success");
-        setStatusMessage("✓ تم تنزيل ملف PDF وفتح تيليجرام لإرفاقه بالمحادثة.");
-        return;
-      }
-
-      const imgBlob = cachedImageBlob || (await getImageBlob());
-      downloadBlob(imgBlob, `${baseFileName}.png`);
-      shareViaTelegram(effectiveShareText);
-      const copiedOk = await copyImageBlobToClipboard(imgBlob);
-      soundFx.playSuccess();
-      setStatusType("success");
-      setStatusMessage(
-        copiedOk
-          ? "✓ تم تنزيل الصورة ونسخها للحافظة وفتح تيليجرام."
-          : "✓ تم تنزيل الصورة وفتح تيليجرام لإرسالها."
-      );
-    } catch (err) {
-      console.error("Telegram share error:", err);
-      shareViaTelegram(effectiveShareText);
-      setStatusType("info");
-      setStatusMessage("تم فتح تيليجرام بالنص الملخص.");
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  // 9. Copy Text Summary
+  // 8. Copy Text Summary
   const handleCopyText = async () => {
     soundFx.playClick();
     const ok = await copyTextToClipboard(effectiveShareText);
@@ -611,7 +574,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.94, y: 15 }}
           transition={{ duration: 0.2, ease: "easeOut" }}
-          className="bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#2c323f] rounded-3xl p-4 sm:p-6 w-full max-w-lg shadow-2xl text-right space-y-4 max-h-[95vh] flex flex-col"
+          className="bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#2c323f] rounded-3xl p-5 sm:p-7 w-full max-w-2xl shadow-2xl text-right space-y-4 max-h-[95vh] flex flex-col"
           dir="rtl"
         >
           {/* Header */}
@@ -736,15 +699,15 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                     <span>مشاركة سريعة ومباشرة عبر التطبيقات:</span>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-3 gap-2.5">
                     {/* WhatsApp */}
                     <motion.button
                       whileHover={{ scale: 1.03 }}
                       whileTap={{ scale: 0.97 }}
                       onClick={handleWhatsAppShare}
-                      className="p-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex flex-col items-center justify-center gap-1 shadow-md shadow-emerald-500/20 cursor-pointer transition-all"
+                      className="p-3 min-h-[54px] rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-bold flex flex-col items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20 cursor-pointer transition-all"
                     >
-                      <i className="fa-brands fa-whatsapp text-lg"></i>
+                      <i className="fa-brands fa-whatsapp text-xl"></i>
                       <span>واتساب</span>
                     </motion.button>
 
@@ -754,10 +717,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                       whileTap={{ scale: 0.97 }}
                       onClick={handleInstagramShare}
                       disabled={isProcessing}
-                      className="p-2.5 rounded-xl bg-gradient-to-tr from-amber-500 via-pink-600 to-purple-600 text-white text-xs font-bold flex flex-col items-center justify-center gap-1 shadow-md shadow-pink-500/20 cursor-pointer transition-all disabled:opacity-50"
+                      className="p-3 min-h-[54px] rounded-xl bg-gradient-to-tr from-amber-500 via-pink-600 to-purple-600 text-white text-xs sm:text-sm font-bold flex flex-col items-center justify-center gap-1.5 shadow-md shadow-pink-500/20 cursor-pointer transition-all disabled:opacity-50"
                       title="مشاركة الصورة عبر إنستجرام أو حفظها ونسخها تلقائياً"
                     >
-                      <i className="fa-brands fa-instagram text-lg"></i>
+                      <i className="fa-brands fa-instagram text-xl"></i>
                       <span>إنستجرام</span>
                     </motion.button>
 
@@ -766,21 +729,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                       whileHover={{ scale: 1.03 }}
                       whileTap={{ scale: 0.97 }}
                       onClick={handleFacebookShare}
-                      className="p-2.5 rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white text-xs font-bold flex flex-col items-center justify-center gap-1 shadow-md shadow-blue-500/20 cursor-pointer transition-all"
+                      className="p-3 min-h-[54px] rounded-xl bg-[#1877F2] hover:bg-[#166fe5] text-white text-xs sm:text-sm font-bold flex flex-col items-center justify-center gap-1.5 shadow-md shadow-blue-500/20 cursor-pointer transition-all"
                     >
-                      <i className="fa-brands fa-facebook text-lg"></i>
+                      <i className="fa-brands fa-facebook text-xl"></i>
                       <span>فيسبوك</span>
-                    </motion.button>
-
-                    {/* Telegram */}
-                    <motion.button
-                      whileHover={{ scale: 1.03 }}
-                      whileTap={{ scale: 0.97 }}
-                      onClick={handleTelegramShare}
-                      className="p-2.5 rounded-xl bg-[#229ED9] hover:bg-[#1d8bc0] text-white text-xs font-bold flex flex-col items-center justify-center gap-1 shadow-md shadow-sky-500/20 cursor-pointer transition-all"
-                    >
-                      <i className="fa-brands fa-telegram text-lg"></i>
-                      <span>تيليجرام</span>
                     </motion.button>
                   </div>
                 </div>
@@ -831,11 +783,11 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex justify-center bg-white dark:bg-black/40 rounded-xl p-2 border border-slate-200 dark:border-slate-800 max-h-56 overflow-y-auto">
+                    <div className="flex justify-center bg-white dark:bg-black/40 rounded-xl p-3 border border-slate-200 dark:border-slate-800 max-h-72 overflow-y-auto">
                       <img
                         src={previewDataUrl}
                         alt="معاينة التقرير"
-                        className="w-full max-w-sm rounded-lg shadow-sm object-contain select-all"
+                        className="w-full max-w-md rounded-lg shadow-sm object-contain select-all"
                         loading="eager"
                       />
                     </div>
@@ -877,26 +829,16 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                   <span>تنزيل ملف الـ PDF مباشرة على الجهاز</span>
                 </motion.button>
 
-                {/* 3. Direct Social Actions for PDF */}
-                <div className="grid grid-cols-2 gap-2">
+                {/* 3. Direct WhatsApp Action for PDF */}
+                <div>
                   <motion.button
                     whileHover={{ scale: 1.02 }}
                     whileTap={{ scale: 0.98 }}
                     onClick={handleWhatsAppShare}
-                    className="p-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                    className="w-full p-3 min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-all shadow-md shadow-emerald-500/20"
                   >
-                    <i className="fa-brands fa-whatsapp text-base"></i>
-                    <span>إرسال عبر واتساب</span>
-                  </motion.button>
-
-                  <motion.button
-                    whileHover={{ scale: 1.02 }}
-                    whileTap={{ scale: 0.98 }}
-                    onClick={handleTelegramShare}
-                    className="p-2.5 rounded-xl bg-[#229ED9] hover:bg-[#1d8bc0] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    <i className="fa-brands fa-telegram text-base"></i>
-                    <span>تيليجرام</span>
+                    <i className="fa-brands fa-whatsapp text-lg"></i>
+                    <span>إرسال ملف PDF عبر واتساب</span>
                   </motion.button>
                 </div>
 

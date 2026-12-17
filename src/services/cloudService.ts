@@ -3,7 +3,20 @@
  * Handles two-way real-time communication between RTG-SESTEM and Google Apps Script Web Apps
  */
 
-import { Debt, Order, Product, ProductsMap, StoreSubscriber, SubscriptionPlan, MasterSettings, StoreUser, StorePermission } from "../types";
+import {
+  Debt,
+  DailyClosing,
+  Expense,
+  Order,
+  Product,
+  ProductsMap,
+  StoreSubscriber,
+  SubscriptionPlan,
+  MasterSettings,
+  StoreUser,
+  StorePermission,
+  UserSession,
+} from "../types";
 
 /**
  * Sanitize and normalize Google Apps Script Web App URLs
@@ -33,40 +46,256 @@ export function normalizeScriptUrl(rawUrl: string): { url: string; warning?: str
   return { url };
 }
 
+export interface VerifiedCloudResult {
+  ok: boolean;
+  verified: boolean;
+  duplicate?: boolean;
+  offline?: boolean;
+  message?: string;
+}
+
 /**
- * Send an action payload to Apps Script (via POST with fallback)
+ * Active real cloud reachability check (ping).
+ * Distinguishes browser navigator.onLine from actual server reachability.
  */
-export async function sendCloudAction(url: string, payload: Record<string, any>): Promise<boolean> {
+export async function cloudCheckHealth(url: string): Promise<{
+  browserOnline: boolean;
+  cloudReachable: boolean;
+}> {
+  const browserOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+  if (!browserOnline) {
+    return { browserOnline: false, cloudReachable: false };
+  }
+
   const { url: cleanUrl } = normalizeScriptUrl(url);
-  if (!cleanUrl || !cleanUrl.startsWith("http")) return false;
+  if (!cleanUrl || !cleanUrl.startsWith("http")) {
+    return { browserOnline, cloudReachable: false };
+  }
+
+  const ping = await fetchCloudData<{ status?: string; success?: boolean; system?: string }>(
+    cleanUrl,
+    "ping"
+  );
+  if (ping && (ping.status === "online" || ping.success || ping.system)) {
+    return { browserOnline, cloudReachable: true };
+  }
+
+  // Fallback check via getStoreData lightweight probe
+  const storeCheck = await fetchCloudData<{ success?: boolean }>(cleanUrl, "getStoreData");
+  return {
+    browserOnline,
+    cloudReachable: Boolean(storeCheck && storeCheck.success !== false),
+  };
+}
+
+/**
+ * Query Apps Script to verify if a transactionId or invoiceId already exists in the sheet.
+ */
+export async function cloudCheckTransaction(
+  url: string,
+  params: { transactionId?: string; invoiceId?: string }
+): Promise<{ exists: boolean; verified: boolean }> {
+  const query: Record<string, string> = {};
+  if (params.transactionId) query.transactionId = params.transactionId;
+  if (params.invoiceId) query.invoiceId = params.invoiceId;
+
+  const res = await fetchCloudData<{ success?: boolean; exists?: boolean }>(
+    url,
+    "checkTransaction",
+    query
+  );
+  if (res && res.success) {
+    return { exists: Boolean(res.exists), verified: true };
+  }
+  return { exists: false, verified: false };
+}
+
+/**
+ * Send an action payload to Apps Script with real connectivity & delivery verification.
+ * 1) Fails cleanly if navigator.onLine === false (never falsely reports online success).
+ * 2) Tries standard readable CORS POST first (text/plain avoids CORS preflight).
+ * 3) Falls back to no-cors only if CORS read is blocked while online, then probes checkTransaction when transactionId/invoiceId is present.
+ */
+export async function sendVerifiedCloudAction(
+  url: string,
+  payload: Record<string, any>,
+  timeoutMs = 12000
+): Promise<VerifiedCloudResult> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return {
+      ok: false,
+      verified: false,
+      offline: true,
+      message: "أنت غير متصل بالإنترنت، يرجى التحقق من الاتصال قبل تنفيذ هذه العملية",
+    };
+  }
+
+  const { url: cleanUrl } = normalizeScriptUrl(url);
+  if (!cleanUrl || !cleanUrl.startsWith("http")) {
+    return { ok: false, verified: false, message: "رابط الخادم السحابي غير صالح" };
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    // 1. Primary: POST request with text/plain to avoid CORS preflight rejection
-    await fetch(cleanUrl, {
+    const res = await fetch(cleanUrl, {
       method: "POST",
-      mode: "no-cors",
+      redirect: "follow",
+      signal: controller.signal,
       headers: {
         "Content-Type": "text/plain;charset=utf-8",
       },
       body: JSON.stringify(payload),
     });
-    return true;
-  } catch (err) {
-    // 2. Secondary fallback: GET request with parameters (for simple payloads)
-    try {
-      const u = new URL(cleanUrl);
-      u.searchParams.set("action", payload.action || "");
-      if (payload.barcode) u.searchParams.set("barcode", payload.barcode);
-      if (payload.storeCode) u.searchParams.set("storeCode", payload.storeCode);
-      if (payload.id) u.searchParams.set("id", payload.id);
-      if (payload.invoiceId) u.searchParams.set("invoiceId", payload.invoiceId);
-      u.searchParams.set("_t", Date.now().toString());
 
-      await fetch(u.toString(), { mode: "no-cors" });
-      return true;
-    } catch {
-      return false;
+    clearTimeout(timeoutId);
+
+    if (res.ok) {
+      const text = (await res.text()).trim();
+      if (text.startsWith("{") || text.startsWith("[")) {
+        try {
+          const data = JSON.parse(text) as {
+            success?: boolean;
+            duplicate?: boolean;
+            message?: string;
+          };
+          if (data.success === false) {
+            return {
+              ok: false,
+              verified: true,
+              message: data.message || "تعذر إتمام العملية على السحابة",
+            };
+          }
+          return {
+            ok: true,
+            verified: true,
+            duplicate: Boolean(data.duplicate),
+            message: data.message,
+          };
+        } catch {
+          return { ok: true, verified: true };
+        }
+      }
+      return { ok: true, verified: true };
     }
+  } catch (err: any) {
+    clearTimeout(timeoutId);
+    if (err?.name === "AbortError") {
+      // Timeout: check if transaction actually landed on server before retrying
+      if (payload.transactionId || payload.invoiceId) {
+        const probe = await cloudCheckTransaction(cleanUrl, {
+          transactionId: payload.transactionId,
+          invoiceId: payload.invoiceId,
+        });
+        if (probe.verified && probe.exists) {
+          return { ok: true, verified: true, duplicate: true };
+        }
+      }
+      return {
+        ok: false,
+        verified: false,
+        offline: true,
+        message: "انتهت مهلة الاتصال بالخادم السحابي",
+      };
+    }
+
+    // Re-check browser connectivity before attempting CORS fallback
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      return {
+        ok: false,
+        verified: false,
+        offline: true,
+        message: "أنت غير متصل بالإنترنت، يرجى التحقق من الاتصال قبل تنفيذ هذه العملية",
+      };
+    }
+
+    // If readable POST failed due to browser CORS redirect policy, try checkTransaction first (preventing duplicate writes)
+    if (payload.transactionId || payload.invoiceId) {
+      const preCheck = await cloudCheckTransaction(cleanUrl, {
+        transactionId: payload.transactionId,
+        invoiceId: payload.invoiceId,
+      });
+      if (preCheck.verified && preCheck.exists) {
+        return { ok: true, verified: true, duplicate: true };
+      }
+    }
+
+    // Secondary attempt with no-cors ONLY when online + health check passes
+    try {
+      const health = await cloudCheckHealth(cleanUrl);
+      if (!health.cloudReachable) {
+        return {
+          ok: false,
+          verified: false,
+          offline: true,
+          message: "تعذر الوصول إلى الخادم السحابي، يرجى التحقق من الاتصال",
+        };
+      }
+
+      await fetch(cleanUrl, {
+        method: "POST",
+        mode: "no-cors",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload),
+      });
+
+      if (payload.transactionId || payload.invoiceId) {
+        const confirmCheck = await cloudCheckTransaction(cleanUrl, {
+          transactionId: payload.transactionId,
+          invoiceId: payload.invoiceId,
+        });
+        if (confirmCheck.verified) {
+          return {
+            ok: confirmCheck.exists,
+            verified: true,
+            message: confirmCheck.exists ? undefined : "لم يتم تأكيد حفظ العملية على السحابة",
+          };
+        }
+      }
+
+      return { ok: true, verified: false };
+    } catch {
+      return {
+        ok: false,
+        verified: false,
+        offline: true,
+        message: "تعذر إرسال البيانات إلى الخادم السحابي",
+      };
+    }
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  return { ok: false, verified: false, message: "فشلت الاستجابة من الخادم السحابي" };
+}
+
+/**
+ * Legacy-compatible wrapper returning boolean for callers expecting boolean.
+ */
+export async function sendCloudAction(url: string, payload: Record<string, any>): Promise<boolean> {
+  const res = await sendVerifiedCloudAction(url, payload);
+  if (res.ok) return true;
+  if (res.offline) return false;
+
+  // Legacy GET fallback only for lightweight non-order idempotent queries if online
+  if (typeof navigator !== "undefined" && !navigator.onLine) return false;
+  if (payload.action === "addOrder") return false;
+
+  try {
+    const { url: cleanUrl } = normalizeScriptUrl(url);
+    if (!cleanUrl || !cleanUrl.startsWith("http")) return false;
+    const u = new URL(cleanUrl);
+    u.searchParams.set("action", payload.action || "");
+    if (payload.barcode) u.searchParams.set("barcode", payload.barcode);
+    if (payload.storeCode) u.searchParams.set("storeCode", payload.storeCode);
+    if (payload.id) u.searchParams.set("id", payload.id);
+    if (payload.invoiceId) u.searchParams.set("invoiceId", payload.invoiceId);
+    u.searchParams.set("_t", Date.now().toString());
+    await fetch(u.toString(), { mode: "no-cors" });
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -79,6 +308,8 @@ export async function fetchCloudData<T>(
   action: string,
   params: Record<string, string> = {}
 ): Promise<T | null> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return null;
+
   const { url: cleanUrl } = normalizeScriptUrl(url);
   if (!cleanUrl || !cleanUrl.startsWith("http")) return null;
 
@@ -139,22 +370,63 @@ export interface StoreSyncResult {
   orders?: Order[];
   debts?: Debt[];
   users?: StoreUser[];
+  expenses?: Expense[];
+  dailyClosings?: DailyClosing[];
   message?: string;
 }
 
 /**
- * Fetch full store database (Products, Orders, Debts, Users) from Google Sheet
+ * Fetch full store database (Products, Orders, Debts, Users, Expenses, Daily Closings) from Google Sheet
+ * Passes caller role & identity so Store Engine V3.6 enforces server-side RBAC filtering
  */
-export async function syncStoreFromCloud(scriptUrl: string): Promise<StoreSyncResult | null> {
-  return fetchCloudData<StoreSyncResult>(scriptUrl, "getStoreData");
+export async function syncStoreFromCloud(
+  scriptUrl: string,
+  userSession?: UserSession | null
+): Promise<StoreSyncResult | null> {
+  const params: Record<string, string> = {};
+  if (userSession) {
+    params.role = userSession.role || "admin";
+    params.username = userSession.username || "";
+    params.userTitle = userSession.userTitle || "";
+  }
+  return fetchCloudData<StoreSyncResult>(scriptUrl, "getStoreData", params);
 }
 
 /**
- * Add Order to Google Sheet & automatically decrement inventory
+ * Fetch Daily Closings list directly from Google Sheet ("المصروفات والإغلاق اليومي")
  */
-export async function cloudAddOrder(scriptUrl: string, order: Order): Promise<void> {
-  await sendCloudAction(scriptUrl, {
+export async function cloudGetDailyClosings(
+  scriptUrl: string,
+  userSession?: UserSession | null
+): Promise<{ success: boolean; dailyClosings: DailyClosing[] } | null> {
+  const params: Record<string, string> = {};
+  if (userSession) {
+    params.role = userSession.role || "admin";
+    params.username = userSession.username || "";
+    params.userTitle = userSession.userTitle || "";
+  }
+  const res = await fetchCloudData<{ success?: boolean; dailyClosings?: DailyClosing[] }>(
+    scriptUrl,
+    "getDailyClosings",
+    params
+  );
+  if (res && res.success && Array.isArray(res.dailyClosings)) {
+    return { success: true, dailyClosings: res.dailyClosings };
+  }
+  return null;
+}
+
+/**
+ * Add Order to Google Sheet & automatically decrement inventory (idempotent with invoiceId + transactionId)
+ */
+export async function cloudAddOrder(
+  scriptUrl: string,
+  order: Order,
+  options?: { recalculateProfit?: boolean; role?: "admin" | "employee" }
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
     action: "addOrder",
+    transactionId: order.transactionId || order.id,
     invoiceId: order.id,
     date: order.date,
     productsList: order.desc,
@@ -170,6 +442,10 @@ export async function cloudAddOrder(scriptUrl: string, order: Order): Promise<vo
     customerArea: order.cArea,
     cartItems: order.cartItems,
     cashierName: order.cashierName || "",
+    recalculateProfit: Boolean(
+      options?.recalculateProfit || options?.role === "employee" || order.profit === 0
+    ),
+    callerRole: options?.role || "admin",
   });
 }
 
@@ -179,10 +455,12 @@ export async function cloudAddOrder(scriptUrl: string, order: Order): Promise<vo
 export async function cloudUpdateOrderStatus(
   scriptUrl: string,
   invoiceId: string,
-  status: string
-): Promise<void> {
-  await sendCloudAction(scriptUrl, {
+  status: string,
+  transactionId?: string
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
     action: "updateStatus",
+    transactionId: transactionId || `STS-${invoiceId}-${Date.now()}`,
     invoiceId,
     status,
   });
@@ -195,12 +473,14 @@ export async function cloudRefundOrder(
   scriptUrl: string,
   invoiceId: string,
   itemsToRestore?: { code: string; qty: number }[] | string,
-  returnNote?: string
-): Promise<void> {
+  returnNote?: string,
+  transactionId?: string
+): Promise<VerifiedCloudResult> {
   const items = Array.isArray(itemsToRestore) ? itemsToRestore : undefined;
   const note = typeof itemsToRestore === "string" ? itemsToRestore : returnNote;
-  await sendCloudAction(scriptUrl, {
+  return sendVerifiedCloudAction(scriptUrl, {
     action: "refundOrder",
+    transactionId: transactionId || `RET-${invoiceId}`,
     invoiceId,
     items,
     note,
@@ -214,10 +494,12 @@ export async function cloudSaveProduct(
   scriptUrl: string,
   barcode: string,
   product: Product,
-  oldBarcode?: string
-): Promise<void> {
-  await sendCloudAction(scriptUrl, {
+  oldBarcode?: string,
+  transactionId?: string
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
     action: oldBarcode && oldBarcode !== barcode ? "updateProduct" : "addProduct",
+    transactionId,
     oldBarcode,
     barcode,
     name: product.name,
@@ -230,9 +512,14 @@ export async function cloudSaveProduct(
 /**
  * Delete Product row from Google Sheet
  */
-export async function cloudDeleteProduct(scriptUrl: string, barcode: string): Promise<void> {
-  await sendCloudAction(scriptUrl, {
+export async function cloudDeleteProduct(
+  scriptUrl: string,
+  barcode: string,
+  transactionId?: string
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
     action: "deleteProduct",
+    transactionId,
     barcode,
   });
 }
@@ -243,10 +530,12 @@ export async function cloudDeleteProduct(scriptUrl: string, barcode: string): Pr
 export async function cloudRestockProduct(
   scriptUrl: string,
   barcode: string,
-  addedQty: number
-): Promise<void> {
-  await sendCloudAction(scriptUrl, {
+  addedQty: number,
+  transactionId?: string
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
     action: "restockProduct",
+    transactionId,
     barcode,
     addedQty,
   });
@@ -259,8 +548,8 @@ export async function cloudUpdateProductPrice(
   scriptUrl: string,
   barcode: string,
   newPrice: number
-): Promise<void> {
-  await sendCloudAction(scriptUrl, {
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
     action: "updatePrice",
     barcode,
     newPrice,
@@ -270,9 +559,14 @@ export async function cloudUpdateProductPrice(
 /**
  * Add or Update Debt in Google Sheet
  */
-export async function cloudSaveDebt(scriptUrl: string, debt: Debt): Promise<void> {
-  await sendCloudAction(scriptUrl, {
+export async function cloudSaveDebt(
+  scriptUrl: string,
+  debt: Debt,
+  transactionId?: string
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
     action: "addOrUpdateDebt",
+    transactionId,
     ...debt,
   });
 }
@@ -280,10 +574,136 @@ export async function cloudSaveDebt(scriptUrl: string, debt: Debt): Promise<void
 /**
  * Delete Debt row from Google Sheet
  */
-export async function cloudDeleteDebt(scriptUrl: string, debtId: string): Promise<void> {
-  await sendCloudAction(scriptUrl, {
+export async function cloudDeleteDebt(
+  scriptUrl: string,
+  debtId: string,
+  transactionId?: string
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
     action: "deleteDebt",
+    transactionId,
     id: debtId,
+  });
+}
+
+/**
+ * Add Expense to Google Sheet ("المصروفات والإغلاق اليومي")
+ */
+export async function cloudAddExpense(
+  scriptUrl: string,
+  expense: Expense
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
+    action: "addExpense",
+    expense,
+    transactionId: expense.transactionId,
+  });
+}
+
+/**
+ * Update an existing Expense in-place in Google Sheet ("المصروفات والإغلاق اليومي") with Audit History
+ */
+export async function cloudUpdateExpense(
+  scriptUrl: string,
+  expense: Expense,
+  transactionId?: string
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
+    action: "updateExpense",
+    expense,
+    transactionId: transactionId || `EDIT-${expense.id}-${Date.now()}`,
+  });
+}
+
+/**
+ * Save Daily Closing Report to Google Sheet ("المصروفات والإغلاق اليومي")
+ * Uses readable POST first, then verified GET fallback if browser CORS blocks POST redirects.
+ */
+export async function cloudCloseDay(
+  scriptUrl: string,
+  closing: DailyClosing
+): Promise<VerifiedCloudResult> {
+  const postRes = await sendVerifiedCloudAction(scriptUrl, {
+    action: "closeDay",
+    closing,
+    transactionId: closing.transactionId,
+    invoiceId: closing.id,
+  });
+
+  if (postRes.ok) {
+    return postRes;
+  }
+
+  if (postRes.offline) {
+    return postRes;
+  }
+
+  // Fallback GET request supported by Store Engine V3.6 when POST is blocked by mobile WebView/CORS
+  try {
+    const getRes = await fetchCloudData<{
+      success?: boolean;
+      verified?: boolean;
+      closingId?: string;
+      message?: string;
+    }>(scriptUrl, "closeDay", {
+      closing: JSON.stringify(closing),
+      transactionId: closing.transactionId,
+    });
+
+    if (getRes && getRes.success) {
+      return {
+        ok: true,
+        verified: Boolean(getRes.verified ?? true),
+        message: getRes.message,
+      };
+    }
+
+    if (getRes && getRes.success === false) {
+      return {
+        ok: false,
+        verified: true,
+        message: getRes.message || "تعذر حفظ الإغلاق اليومي في Google Sheets",
+      };
+    }
+  } catch {}
+
+  // Final verification probe against Google Sheet before reporting failure
+  const probe = await cloudCheckTransaction(scriptUrl, {
+    transactionId: closing.transactionId,
+    invoiceId: closing.id,
+  });
+  if (probe.verified && probe.exists) {
+    return { ok: true, verified: true };
+  }
+
+  return {
+    ok: false,
+    verified: probe.verified,
+    message:
+      postRes.message ||
+      "لم يتم تأكيد حفظ الإغلاق اليومي في Google Sheets. تأكد من تحديث كود محرك المتجر إلى V3.6 وعمل New Deployment.",
+  };
+}
+
+/**
+ * Reopen a Closed Day (Owner-only action with mandatory reason)
+ */
+export async function cloudReopenDay(
+  scriptUrl: string,
+  payload: {
+    date: string;
+    transactionId: string;
+    byName: string;
+    byAccount: string;
+    reason: string;
+    closingId?: string;
+    targetAccount?: string;
+    targetName?: string;
+  }
+): Promise<VerifiedCloudResult> {
+  return sendVerifiedCloudAction(scriptUrl, {
+    action: "reopenDay",
+    ...payload,
   });
 }
 

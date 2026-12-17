@@ -1212,7 +1212,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-xs font-bold text-[#c5834e]">
                       <span className="w-5 h-5 rounded-full bg-[#c5834e]/20 flex items-center justify-center text-[10px]">1</span>
-                      الملف الأول: خادم المشتركين المركزي (Master Server v4.5)
+                      الملف الأول: خادم المشتركين المركزي (Master Server V4.6)
                     </div>
                     <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 rounded-full text-[10px] font-bold">
                       Two-Tier Auth + ألوان RTG
@@ -1234,20 +1234,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 text-xs font-bold text-[#c5834e]">
                       <span className="w-5 h-5 rounded-full bg-[#c5834e]/20 flex items-center justify-center text-[10px]">2</span>
-                      الملف الثاني: محرك المتجر الخاص (Store Engine v3.5)
+                      الملف الثاني: محرك المتجر الخاص (Store Engine V3.6)
                     </div>
                     <span className="px-2 py-0.5 bg-[#c5834e]/20 text-[#c5834e] border border-[#c5834e]/40 rounded-full text-[10px] font-bold">
-                      زر تهيئة فوري + ألوان RTG
+                      زر تهيئة فوري + إغلاق يومي مستقل
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
-                    ملف مستقل لكل متجر مشترك لضمان خصوصية بياناته 100%. عند لصق الكود وحفظه، يظهر للمشترك <strong>زر وقائمة [⚙️ منظومة RTG] في أعلى الشيت</strong>، بنقرة واحدة ينشئ وينسق 4 أوراق عمل رسمية بألوان المنظومة النحاسية (<span className="text-[#c5834e] font-mono font-bold">#c5834e</span>):
+                    ملف مستقل لكل متجر مشترك لضمان خصوصية بياناته 100%. عند لصق الكود وحفظه، يظهر للمشترك <strong>زر وقائمة [⚙️ منظومة RTG] في أعلى الشيت</strong>، بنقرة واحدة ينشئ وينسق 5 أوراق عمل رسمية بألوان المنظومة النحاسية (<span className="text-[#c5834e] font-mono font-bold">#c5834e</span>):
                   </p>
                   <div className="text-[10px] text-[#c5834e] font-bold bg-[#c5834e]/10 p-2 rounded-lg border border-[#c5834e]/30 flex flex-wrap gap-1.5 items-center">
                     <span className="px-1.5 py-0.5 bg-[#121829] rounded text-white">[المنتجات]</span>
                     <span className="px-1.5 py-0.5 bg-[#121829] rounded text-white">[الفواتير]</span>
                     <span className="px-1.5 py-0.5 bg-[#121829] rounded text-white">[الديون]</span>
                     <span className="px-1.5 py-0.5 bg-[#121829] rounded text-white">[Users - الموظفين والصلاحيات]</span>
+                    <span className="px-1.5 py-0.5 bg-[#121829] rounded text-white">[المصروفات والإغلاق اليومي]</span>
                   </div>
                 </div>
               </div>
@@ -1307,7 +1308,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </span>
                   </div>
                   <span className="hidden sm:inline-block text-[10px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-bold">
-                    v4.5 Two-Tier & Auto-Setup
+                    V4.6 Two-Tier & Auto-Setup
                   </span>
                 </div>
               )}
@@ -1316,13 +1317,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="bg-[#161f30] px-4 py-2.5 border-b border-slate-800 flex items-center justify-between text-xs text-slate-300">
                   <div className="flex items-center gap-2">
                     <span className="w-2 h-2 rounded-full bg-[#c5834e] animate-pulse"></span>
-                    <span className="font-bold text-[#c5834e]">التهيئة التلقائية وألوان RTG:</span>
+                    <span className="font-bold text-[#c5834e]">التهيئة التلقائية، عزل الصلاحيات، والإغلاق المستقل:</span>
                     <span className="text-[11px] text-slate-300">
-                      يظهر زر وقائمة <strong className="text-white bg-slate-800 px-1.5 py-0.5 rounded border border-slate-700">[⚙️ منظومة RTG]</strong> في أعلى شيت المتجر، بضغطة واحدة ينشئ الأوراق الأربعة ([المنتجات]، [الفواتير]، [الديون]، [Users]) بألوان وهوية المنظومة الرسمية (#c5834e).
+                      يظهر زر وقائمة <strong className="text-white bg-slate-800 px-1.5 py-0.5 rounded border border-slate-700">[⚙️ منظومة RTG]</strong> في أعلى شيت المتجر، بضغطة واحدة ينشئ الأوراق الخمسة ([المنتجات]، [الفواتير]، [الديون]، [Users]، [المصروفات والإغلاق اليومي]) ويدعم حفظ الإغلاق اليومي المستقل لكل حساب بدقة.
                     </span>
                   </div>
                   <span className="hidden sm:inline-block text-[10px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-bold">
-                    v3.5 Auto-Setup & RBAC Ready
+                    V3.6 Cloud Closing & RBAC Ready
                   </span>
                 </div>
               )}

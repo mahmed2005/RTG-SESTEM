@@ -71,7 +71,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           }
           setPassword("");
           onSuccess();
-          showToast("✓ تم التحقق والمطابقة بنجاح من قاعدة بيانات جوجل شيت", "success");
+          showToast("✓ مرحباً بك في لوحة الإدارة المركزية", "success");
           return;
         }
 
@@ -80,7 +80,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           onUpdateAdminPassword(cloudPass.trim());
         }
         setError(true);
-        setErrorMessage("كلمة المرور غير صحيحة (تمت المطابقة مع خادم جوجل شيت)");
+        setErrorMessage("كلمة المرور غير صحيحة");
         showToast("كلمة المرور غير صحيحة", "error");
         return;
       } catch {
@@ -90,7 +90,7 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
 
     // 3. Fallback error
     setError(true);
-    setErrorMessage("كلمة المرور غير صحيحة!");
+    setErrorMessage("كلمة المرور غير صحيحة");
     showToast("كلمة المرور غير صحيحة", "error");
   };
 
@@ -137,14 +137,14 @@ export const AdminLoginModal: React.FC<AdminLoginModalProps> = ({
           {isVerifying && (
             <div className="text-[11px] text-[#c5834e] bg-[#c5834e]/10 border border-[#c5834e]/20 p-2 rounded-lg flex items-center justify-center gap-2 animate-pulse">
               <i className="fa-solid fa-arrows-rotate animate-spin"></i>
-              <span>جاري التحقق المباشر من خادم جوجل شيت المركزي...</span>
+              <span>جاري التحقق من بيانات الدخول...</span>
             </div>
           )}
 
           {error && (
             <p className="text-xs text-rose-400 font-bold bg-rose-950/40 border border-rose-800/60 p-2 rounded-lg">
               <i className="fa-solid fa-triangle-exclamation ml-1"></i>
-              {errorMessage || "كلمة المرور غير صحيحة!"}
+              {errorMessage || "كلمة المرور غير صحيحة"}
             </p>
           )}
 

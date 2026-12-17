@@ -1,7 +1,13 @@
 import React, { useState, useMemo } from "react";
-import { Order } from "../types";
+import { DailyClosing, Expense, Order, ProductsMap } from "../types";
 import { soundFx } from "../services/soundEffects";
 import { printService } from "../services/printHelper";
+import {
+  calculateInventoryCapital,
+  escapeHtml,
+  extractDateYMD,
+  getDayClosingRecord,
+} from "../services/financialHelper";
 import { motion, AnimatePresence } from "motion/react";
 
 // Helper to convert Arabic-Indic numerals (٠-٩) to Western (0-9)
@@ -12,6 +18,9 @@ function toStandardDigits(str: string): string {
 
 interface MonthlyFinancialReportModalProps {
   orders: Order[];
+  products?: ProductsMap;
+  expenses?: Expense[];
+  dailyClosings?: DailyClosing[];
   shopName?: string;
   onClose: () => void;
   onRefreshOrders?: () => void;
@@ -19,6 +28,9 @@ interface MonthlyFinancialReportModalProps {
 
 export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalProps> = ({
   orders,
+  products = {},
+  expenses = [],
+  dailyClosings = [],
   shopName = "RTG-GEARX",
   onClose,
   onRefreshOrders,
@@ -92,17 +104,8 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
     }, 700);
   };
 
-  // Capital at beginning of month (stored in localStorage per month)
-  const capitalStorageKey = `rtg_capital_${selectedMonth}`;
-  const [initialCapital, setInitialCapital] = useState<number>(() => {
-    const saved = localStorage.getItem(capitalStorageKey);
-    return saved ? Number(saved) : 13500;
-  });
-
-  const handleCapitalChange = (val: number) => {
-    setInitialCapital(val);
-    localStorage.setItem(capitalStorageKey, String(val));
-  };
+  // Dynamic inventory capital = sum of (available qty * unit purchase cost)
+  const capitalSummary = useMemo(() => calculateInventoryCapital(products), [products]);
 
   // Helper to check returned order
   const isOrderReturned = (o: Order) => {
@@ -151,6 +154,14 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
     });
   }, [orders, year, month, monthStr]);
 
+  const monthExpenses = useMemo(() => {
+    const prefix = `${year}-${monthStr}`;
+    return expenses.filter((e) => {
+      const ymd = extractDateYMD(e.date || e.timestamp || "");
+      return Boolean(ymd && ymd.startsWith(prefix));
+    });
+  }, [expenses, year, monthStr]);
+
   // Aggregate monthly statistics
   const monthlyMetrics = useMemo(() => {
     let totalCustomers = 0;
@@ -158,7 +169,10 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
     let totalGrossSales = 0;
     let totalNetProfit = 0;
     let totalDeliveryFees = 0;
-    let totalExpenses = 0;
+    const totalExpenses = monthExpenses.reduce(
+      (sum, e) => sum + (Number(e.amount) || 0),
+      0
+    );
     let returnedCount = 0;
     let returnedItemsQty = 0;
     let pendingCount = 0;
@@ -222,8 +236,9 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
       }
     });
 
-    // Net LY Total
+    // Net Financial Result after subtracting store expenses ONCE
     const netTotalLY = totalGrossSales;
+    const netAfterExpenses = totalNetProfit - totalExpenses;
     const profitMargin = totalGrossSales > 0 ? (totalNetProfit / totalGrossSales) * 100 : 0;
 
     return {
@@ -234,6 +249,7 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
       totalDeliveryFees,
       totalExpenses,
       netTotalLY,
+      netAfterExpenses,
       profitMargin,
       returnedCount,
       returnedItemsQty,
@@ -243,7 +259,7 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
       soldProducts: Object.values(soldProductsMap).sort((a, b) => b.qty - a.qty),
       returnedProducts: Object.values(returnedProductsMap).sort((a, b) => b.qty - a.qty),
     };
-  }, [monthOrders]);
+  }, [monthOrders, monthExpenses]);
 
   // Construct day-by-day table matching the Google Sheet exactly (Days 1 to daysInMonth)
   const dailyRows = useMemo(() => {
@@ -276,6 +292,16 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
         return o.date.includes(`${year}/${monthStr}/${String(d).padStart(2, "0")}`);
       });
 
+      const dayYMD = `${year}-${monthStr}-${String(d).padStart(2, "0")}`;
+      const dayExpensesList = monthExpenses.filter(
+        (e) => extractDateYMD(e.date || e.timestamp || "") === dayYMD
+      );
+      const expensesTotal = dayExpensesList.reduce(
+        (sum, e) => sum + (Number(e.amount) || 0),
+        0
+      );
+      const dayClosing = getDayClosingRecord(dailyClosings, dayYMD);
+
       const validOrders = dayOrders.filter((o) => !isOrderReturned(o));
       const hasSales = validOrders.length > 0;
 
@@ -284,7 +310,6 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
       let totalValue = 0;
       let totalGain = 0;
       let deliveryTotal = 0;
-      let expensesTotal = 0;
       const productNames: string[] = [];
 
       validOrders.forEach((o) => {
@@ -312,6 +337,17 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
       });
 
       const netDailyLY = totalValue;
+      const dayExpNotes = dayExpensesList
+        .map((e) => `${e.category}: ${e.note || e.amount}`)
+        .join(" | ");
+      const closingNote = dayClosing
+        ? dayClosing.status === "مغلق"
+          ? "يوم مغلق"
+          : "أُعيد فتحه"
+        : "";
+      const notesCombined = [closingNote, dayExpNotes]
+        .filter(Boolean)
+        .join(" — ");
 
       daysArr.push({
         dayNumber: d,
@@ -327,12 +363,12 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
         expensesTotal,
         netDailyLY,
         otherIncome: 0,
-        notes: hasSales ? "" : "-",
+        notes: notesCombined || (hasSales ? "-" : "-"),
       });
     }
 
     return daysArr;
-  }, [daysInMonth, year, month, monthStr, monthOrders]);
+  }, [daysInMonth, year, month, monthStr, monthOrders, monthExpenses, dailyClosings]);
 
   // Generate printable HTML matching the Google Sheet design exactly
   const generatePrintableHtml = () => {
@@ -360,18 +396,39 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
             <td style="padding: 6px 8px; text-align: left; font-family: monospace;">${r.deliveryTotal > 0 ? r.deliveryTotal.toFixed(0) + " د.ل" : "0"}</td>
             <td style="padding: 6px 8px; text-align: left; font-family: monospace; color: #b91c1c;">${r.expensesTotal > 0 ? r.expensesTotal.toFixed(0) + " د.ل" : "0"}</td>
             <td style="padding: 6px 8px; text-align: left; font-family: monospace; font-weight: bold;">${r.netDailyLY > 0 ? r.netDailyLY.toFixed(0) + " د.ل" : "0"}</td>
-            <td style="padding: 6px 8px; text-align: center; font-size: 10px; color: #64748b;">${r.notes}</td>
+            <td style="padding: 6px 8px; text-align: center; font-size: 10px; color: #64748b;">${escapeHtml(r.notes)}</td>
           </tr>
         `;
       })
       .join("");
+
+    const monthExpensesHtml =
+      monthExpenses.length > 0
+        ? monthExpenses
+            .map(
+              (exp, idx) => `
+          <tr style="border-bottom: 1px solid #cbd5e1;">
+            <td style="padding: 5px 8px; text-align: center;">${idx + 1}</td>
+            <td style="padding: 5px 8px; font-family: monospace;">${escapeHtml(exp.date)}</td>
+            <td style="padding: 5px 8px; font-weight: bold;">${escapeHtml(exp.category)}</td>
+            <td style="padding: 5px 8px;">${escapeHtml(exp.note || "بدون ملاحظة")}${
+                exp.editHistory && exp.editHistory.length > 0
+                  ? ` (معدّل ${exp.editHistory.length})`
+                  : ""
+              }</td>
+            <td style="padding: 5px 8px;">${escapeHtml(exp.recordedByName)}</td>
+            <td style="padding: 5px 8px; font-family: monospace; font-weight: bold; color: #b91c1c; text-align: left;">${Number(exp.amount).toFixed(2)} د.ل</td>
+          </tr>`
+            )
+            .join("")
+        : '<tr><td colspan="6" style="padding: 8px; text-align: center; color: #64748b;">لا توجد مصروفات مسجلة في هذا الشهر</td></tr>';
 
     return `
       <!DOCTYPE html>
       <html dir="rtl" lang="ar">
       <head>
         <meta charset="UTF-8">
-        <title>كشف الحساب الشهري - ${shopName} (${selectedMonth})</title>
+        <title>كشف الحساب الشهري - ${escapeHtml(shopName)} (${escapeHtml(selectedMonth)})</title>
         <style>
           @page { size: A4 landscape; margin: 8mm; }
           * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Cairo', 'Tajawal', sans-serif; }
@@ -379,11 +436,11 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
           .header-box { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #334155; padding-bottom: 8px; margin-bottom: 12px; }
           .title { font-size: 20px; font-weight: 900; color: #0f172a; }
           .capital-card { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: bold; }
-          .summary-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-bottom: 12px; }
+          .summary-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 12px; }
           .metric-cell { background: #f8fafc; border: 1px solid #cbd5e1; padding: 6px 8px; border-radius: 4px; text-align: center; }
           .metric-title { font-size: 10px; color: #64748b; font-weight: bold; }
           .metric-val { font-size: 13px; font-weight: 900; color: #0f172a; font-family: monospace; margin-top: 2px; }
-          table { width: 100%; border-collapse: collapse; text-align: right; font-size: 10.5px; }
+          table { width: 100%; border-collapse: collapse; text-align: right; font-size: 10.5px; margin-bottom: 12px; }
           th { background: #334155; color: white; padding: 6px 8px; font-weight: bold; border: 1px solid #1e293b; text-align: center; }
           tfoot tr { background: #e2e8f0; font-weight: 900; border-top: 2px solid #0f172a; }
           tfoot td { padding: 8px 6px; text-align: center; }
@@ -392,11 +449,16 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
       <body>
         <div class="header-box">
           <div>
-            <div class="title">${shopName} — التقرير المالي وحركة المبيعات الشهرية</div>
-            <div style="font-size: 12px; color: #c5834e; font-weight: bold;">شهر: ${selectedMonth} | إجمالي الفواتير: ${monthlyMetrics.totalCustomers} فاتورة</div>
+            <div class="title">${escapeHtml(shopName)} — التقرير المالي وحركة المبيعات والمصروفات الشهرية</div>
+            <div style="font-size: 12px; color: #c5834e; font-weight: bold;">شهر: ${escapeHtml(selectedMonth)} | إجمالي الفواتير: ${monthlyMetrics.totalCustomers} فاتورة</div>
           </div>
           <div class="capital-card">
-            رأس مال بداية الشهر: <span style="color: #0f172a; font-family: monospace;">${initialCapital.toLocaleString()} د.ل</span>
+            رأس المال الحالي (من تكلفة المخزون): <span style="color: #0f172a; font-family: monospace;">${capitalSummary.totalCapital.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} د.ل</span>
+            ${
+              capitalSummary.missingCostCount > 0
+                ? `<div style="font-size: 10px; color: #b45309; margin-top: 2px;">تنبيه: يوجد ${capitalSummary.missingCostCount} منتج دون سعر تكلفة</div>`
+                : ""
+            }
           </div>
         </div>
 
@@ -414,12 +476,16 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
             <div class="metric-val">${monthlyMetrics.totalGrossSales.toLocaleString()} د.ل</div>
           </div>
           <div class="metric-cell">
-            <div class="metric-title">إجمالي المكسب</div>
+            <div class="metric-title">صافي أرباح المبيعات</div>
             <div class="metric-val" style="color: #16a34a;">${monthlyMetrics.totalNetProfit.toLocaleString()} د.ل</div>
           </div>
           <div class="metric-cell">
-            <div class="metric-title">رسوم التوصيل</div>
-            <div class="metric-val">${monthlyMetrics.totalDeliveryFees.toLocaleString()} د.ل</div>
+            <div class="metric-title">إجمالي المصروفات</div>
+            <div class="metric-val" style="color: #b91c1c;">${monthlyMetrics.totalExpenses.toFixed(2)} د.ل</div>
+          </div>
+          <div class="metric-cell" style="background: #fefce8; border-color: #fde68a;">
+            <div class="metric-title" style="color: #854d0e;">النتيجة بعد المصروفات</div>
+            <div class="metric-val" style="color: #a16207;">${monthlyMetrics.netAfterExpenses.toFixed(2)} د.ل</div>
           </div>
           <div class="metric-cell">
             <div class="metric-title">نسبة المكسب</div>
@@ -442,7 +508,7 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
               <th style="width: 65px;">التوصيل</th>
               <th style="width: 65px;">المصروفات</th>
               <th style="width: 85px;">إجمالي LY</th>
-              <th style="width: 60px;">ملاحظة</th>
+              <th style="width: 110px;">ملاحظة / إغلاق</th>
             </tr>
           </thead>
           <tbody>
@@ -457,11 +523,28 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
               <td style="text-align: left; font-family: monospace;">${monthlyMetrics.totalGrossSales.toLocaleString()} د.ل</td>
               <td style="text-align: left; font-family: monospace; color: #15803d;">${monthlyMetrics.totalNetProfit.toLocaleString()} د.ل</td>
               <td style="text-align: left; font-family: monospace;">${monthlyMetrics.totalDeliveryFees.toLocaleString()} د.ل</td>
-              <td style="text-align: left; font-family: monospace; color: #b91c1c;">${monthlyMetrics.totalExpenses} د.ل</td>
+              <td style="text-align: left; font-family: monospace; color: #b91c1c;">${monthlyMetrics.totalExpenses.toFixed(2)} د.ل</td>
               <td style="text-align: left; font-family: monospace;">${monthlyMetrics.netTotalLY.toLocaleString()} د.ل</td>
-              <td style="font-weight: bold; color: #c5834e;">${monthlyMetrics.profitMargin.toFixed(2)}%</td>
+              <td style="font-weight: bold; color: #a16207;">صافي: ${monthlyMetrics.netAfterExpenses.toFixed(2)} د.ل</td>
             </tr>
           </tfoot>
+        </table>
+
+        <div style="font-size: 12px; font-weight: 900; color: #0f172a; margin-bottom: 6px;">تفاصيل المصروفات المسجلة خلال الشهر وملاحظاتها (${monthExpenses.length})</div>
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 35px;">#</th>
+              <th style="width: 85px;">التاريخ</th>
+              <th style="width: 110px;">التصنيف</th>
+              <th>فيمَ تم الصرف (الملاحظة التفصيلية)</th>
+              <th style="width: 110px;">المستخدم</th>
+              <th style="width: 90px; text-align: left;">القيمة</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${monthExpensesHtml}
+          </tbody>
         </table>
       </body>
       </html>
@@ -632,17 +715,26 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
                 </button>
               )}
 
-              {/* Capital Input */}
-              <div className="flex items-center gap-1.5 bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#2c323f] rounded-xl px-2.5 py-1.5 text-xs">
-                <span className="text-slate-500 dark:text-slate-400 text-[10px] font-bold">رأس المال:</span>
-                <input
-                  type="number"
-                  value={initialCapital}
-                  onChange={(e) => handleCapitalChange(Number(e.target.value) || 0)}
-                  className="w-20 bg-transparent text-slate-900 dark:text-white font-mono font-bold text-xs outline-none text-left"
-                  placeholder="13500"
-                />
+              {/* Live Inventory Capital Pill & Missing Cost Alert */}
+              <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#2c323f] rounded-xl px-2.5 py-1.5 text-xs">
+                <span className="text-slate-500 dark:text-slate-400 text-[10px] font-bold">
+                  رأس المال (المخزون):
+                </span>
+                <span className="text-slate-900 dark:text-white font-mono tabular-nums font-black text-xs">
+                  {capitalSummary.totalCapital.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </span>
                 <span className="text-[10px] text-slate-400">د.ل</span>
+                {capitalSummary.missingCostCount > 0 && (
+                  <span
+                    title={`منتجات بدون تكلفة: ${capitalSummary.missingCostNames.slice(0, 5).join("، ")}`}
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold"
+                  >
+                    تنبيه: {capitalSummary.missingCostCount} منتج دون تكلفة
+                  </span>
+                )}
               </div>
 
               {/* Primary PDF & Print Viewer */}
@@ -737,14 +829,14 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
             <div className="bg-white dark:bg-[#181c22] p-2.5 rounded-xl border border-slate-200 dark:border-[#2c323f]/80">
               <span className="text-[10px] font-bold text-rose-500 block">المصروفات</span>
               <span className="text-sm sm:text-base font-black text-rose-500 font-mono">
-                {monthlyMetrics.totalExpenses.toLocaleString()} <span className="text-[10px]">د.ل</span>
+                {monthlyMetrics.totalExpenses.toFixed(2)} <span className="text-[10px]">د.ل</span>
               </span>
             </div>
 
             <div className="bg-white dark:bg-[#181c22] p-2.5 rounded-xl border border-slate-200 dark:border-[#2c323f]/80">
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 block">إجمالي الصافي</span>
-              <span className="text-sm sm:text-base font-black text-slate-900 dark:text-white font-mono">
-                {monthlyMetrics.netTotalLY.toLocaleString()} <span className="text-[10px]">د.ل</span>
+              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 block">الصافي بعد المصروفات</span>
+              <span className="text-sm sm:text-base font-black text-amber-600 dark:text-amber-400 font-mono">
+                {monthlyMetrics.netAfterExpenses.toFixed(2)} <span className="text-[10px]">د.ل</span>
               </span>
             </div>
 
@@ -994,6 +1086,48 @@ export const MonthlyFinancialReportModal: React.FC<MonthlyFinancialReportModalPr
                   )}
                 </div>
               </div>
+            </div>
+
+            {/* Monthly Expenses Breakdown List */}
+            <div className="bg-white dark:bg-[#181c22] p-4 rounded-2xl border border-slate-200 dark:border-[#2c323f] space-y-3">
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#2c323f] pb-2">
+                <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <i className="fa-solid fa-money-bill-wave text-rose-500"></i>
+                  تفاصيل المصروفات المسجلة خلال الشهر وملاحظاتها ({monthExpenses.length})
+                </h4>
+                <span className="text-xs font-mono font-black text-rose-600 dark:text-rose-400">
+                  الإجمالي: {monthlyMetrics.totalExpenses.toFixed(2)} د.ل
+                </span>
+              </div>
+
+              {monthExpenses.length === 0 ? (
+                <p className="text-center py-5 text-slate-400 text-xs">
+                  لا توجد مصروفات مسجلة في هذا الشهر
+                </p>
+              ) : (
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-[#2c323f]/50 text-xs">
+                  {monthExpenses.map((exp, idx) => (
+                    <div key={exp.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-[10px] font-mono text-slate-400">#{idx + 1}</span>
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-[10px]">
+                            {exp.category}
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-500">{exp.date}</span>
+                          <span className="text-[10px] text-slate-400">• {exp.recordedByName}</span>
+                        </div>
+                        <p className="text-slate-800 dark:text-slate-200 font-medium">
+                          {exp.note || "بدون ملاحظة"}
+                        </p>
+                      </div>
+                      <span className="font-mono font-black text-rose-600 dark:text-rose-400 text-sm shrink-0">
+                        {Number(exp.amount).toFixed(2)} د.ل
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </motion.div>

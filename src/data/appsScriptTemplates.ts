@@ -5,7 +5,7 @@
 export const MASTER_SUBSCRIPTIONS_SCRIPT_CODE = `/**
  * ====================================================================
  * منظومة RTG-SYSTEM — كود الخادم المركزي للمشتركين والتراخيص والإعدادات
- * النسخة: 4.5 (Two-Tier Auth, Auto-Setup Menu, & Official RTG Theme)
+ * النسخة: V4.6 (Two-Tier Auth, Auto-Setup Menu, & Official RTG Theme)
  * ====================================================================
  * 
  * الميزات المتقدمة المدمجة:
@@ -29,7 +29,7 @@ export const MASTER_SUBSCRIPTIONS_SCRIPT_CODE = `/**
  * 4. من شريط الأدوات العلوي في الشيت ستجد قائمة [⚙️ منظومة RTG] -> اضغط "تهيئة صفحات وألوان الخادم المركزي (نقرة واحدة)".
  * 5. اضغط "نشر (Deploy)" -> "نشر جديد (New deployment)".
  * 6. اختر "تطبيق ويب (Web app)":
- *    - الوصف: RTG-SYSTEM Master Server v4.5
+ *    - الوصف: RTG-SYSTEM Master Server V4.6
  *    - تنفيذ كـ (Execute as): أنا (Me)
  *    - مَن يملك حق الوصول (Who has access): أي شخص (Anyone)  [ضروري جداً]
  * 7. اضغط Deploy وانسخ الرابط الناتج وضعه في خانة "رابط الخادم السحابي المركزي" بلوحة الإدارة.
@@ -969,7 +969,7 @@ function checkMasterStatus() {
 
 function showAboutMaster() {
   var infoLines = [
-    "✨ منظومة RTG-SYSTEM — الخادم السحابي المركزي v4.5 ✨",
+    "✨ منظومة RTG-SYSTEM — الخادم السحابي المركزي V4.6 ✨",
     "",
     "نظام إدارة التراخيص والمشتركين والتحقق الثنائي للملاك والموظفين (Two-Tier Authentication)",
     "الهوية البصرية: ثيم RTG البرونزي الرسمي (#c5834e)",
@@ -986,9 +986,9 @@ function showAboutMaster() {
 
 export const STORE_ENGINE_SCRIPT_CODE = `/**
  * ====================================================================
- * منظومة RTG-SESTEM — كود محرك المتجر الخاص (النسخة المتطورة 3.5)
+ * منظومة RTG-SESTEM — كود محرك المتجر الخاص (النسخة المتطورة V3.6)
  * ====================================================================
- * الأوراق الأربعة: [المنتجات] - [الفواتير] - [الديون] - [Users]
+ * الأوراق الخمس: [المنتجات] - [الفواتير] - [الديون] - [Users] - [المصروفات والإغلاق اليومي]
  * الهوية والألوان: متوافقة 100% مع ألوان وهوية منظومة RTG الرسمية (#c5834e)
  * ====================================================================
  * 
@@ -1000,12 +1000,12 @@ export const STORE_ENGINE_SCRIPT_CODE = `/**
  *    [ ⚙️ منظومة RTG ]
  * 5. اضغط على [ ⚙️ منظومة RTG ] ثم اختر:
  *    "🚀 تهيئة صفحات وألوان متجر RTG (نقرة واحدة)"
- *    -> سيتم فوراً إنشاء وتنسيق الأوراق الأربعة بألوان وهوية المنظومة الرسمية!
+ *    -> سيتم فوراً إنشاء وتنسيق الأوراق الخمس بألوان وهوية المنظومة الرسمية!
  * 
  * 6. نشر التطبيق والربط:
  *    - اضغط على "نشر (Deploy)" في الزاوية العلوية -> "نشر جديد (New deployment)".
  *    - اختر "تطبيق ويب (Web app)".
- *    - الوصف: RTG Store Engine v3.5
+ *    - الوصف: RTG Store Engine V3.6
  *    - تنفيذ كـ (Execute as): أنا (Me)
  *    - مَن يملك حق الوصول (Who has access): أي شخص (Anyone)  [ضروري جداً]
  *    - اضغط Deploy وانسخ الرابط الناتج وضعه في خانة "رابط الخادم الخاص" للمتجر.
@@ -1044,9 +1044,14 @@ function doGet(e) {
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
-    // 1. جلب كامل بيانات المتجر للمنظومة
+    // 1. جلب بيانات المتجر للمنظومة مع تطبيق عزل الصلاحيات (RBAC)
     if (action === "getStoreData") {
-      // أ. قراءة المنتجات
+      var reqRole = (params.role || "admin").toString().trim().toLowerCase();
+      var reqUsername = (params.username || "").toString().trim().toLowerCase();
+      var reqUserTitle = (params.userTitle || "").toString().trim().toLowerCase();
+      var isEmployeeCaller = (reqRole === "employee");
+
+      // أ. قراءة المنتجات (إخفاء سعر التكلفة عن الموظفين تماماً)
       var prodSheet = ss.getSheetByName("المنتجات");
       var products = {};
       if (prodSheet && prodSheet.getLastRow() > 1) {
@@ -1057,14 +1062,14 @@ function doGet(e) {
             products[barcode] = {
               name: prodData[p][1] ? prodData[p][1].toString() : "منتج",
               qty: Number(prodData[p][2]) || 0,
-              cost: Number(prodData[p][3]) || 0,
+              cost: isEmployeeCaller ? 0 : (Number(prodData[p][3]) || 0),
               price: Number(prodData[p][4]) || 0
             };
           }
         }
       }
 
-      // ب. قراءة الفواتير
+      // ب. قراءة الفواتير (للموظف: فواتيره فقط اليوم بدون كشف الأرباح، وللمالك: كافة الفواتير والأرباح)
       var orderSheet = ss.getSheetByName("الفواتير");
       var orders = [];
       if (orderSheet && orderSheet.getLastRow() > 1) {
@@ -1072,12 +1077,12 @@ function doGet(e) {
         for (var o = 1; o < ordData.length; o++) {
           var invId = (ordData[o][0] || "").toString().trim();
           if (invId) {
-            orders.push({
+            var orderObj = {
               id: invId,
               date: ordData[o][1] ? ordData[o][1].toString() : "",
               desc: ordData[o][2] ? ordData[o][2].toString() : "",
               total: Number(ordData[o][3]) || 0,
-              profit: Number(ordData[o][4]) || 0,
+              profit: isEmployeeCaller ? 0 : (Number(ordData[o][4]) || 0),
               method: ordData[o][5] ? ordData[o][5].toString() : "كاش",
               delivery: Number(ordData[o][6]) || 0,
               discount: Number(ordData[o][7]) || 0,
@@ -1086,8 +1091,12 @@ function doGet(e) {
               cPhone: ordData[o][10] ? ordData[o][10].toString() : "",
               cBackup: ordData[o][11] ? ordData[o][11].toString() : "",
               cArea: ordData[o][12] ? ordData[o][12].toString() : "",
-              cashierName: ordData[o][13] ? ordData[o][13].toString() : ""
-            });
+              cashierName: ordData[o][13] ? ordData[o][13].toString() : "",
+              transactionId: ordData[o][14] ? ordData[o][14].toString() : ""
+            };
+            if (!isEmployeeCaller || isRecordForEmployee_(orderObj.cashierName, reqUserTitle, reqUsername)) {
+              orders.push(orderObj);
+            }
           }
         }
       }
@@ -1118,10 +1127,10 @@ function doGet(e) {
         }
       }
 
-      // د. قراءة المستخدمين والصلاحيات (Users)
+      // د. قراءة المستخدمين والصلاحيات (مقيدة عن الموظف لحماية كلمات المرور)
       var userSheet = ss.getSheetByName("Users") || ss.getSheetByName("المستخدمين والصلاحيات");
       var users = [];
-      if (userSheet && userSheet.getLastRow() > 1) {
+      if (!isEmployeeCaller && userSheet && userSheet.getLastRow() > 1) {
         var uData = userSheet.getDataRange().getValues();
         for (var u = 1; u < uData.length; u++) {
           var uTitle = (uData[u][1] || "").toString().trim();
@@ -1147,16 +1156,87 @@ function doGet(e) {
         }
       }
 
+      // هـ. قراءة ورقة [المصروفات والإغلاق اليومي] الموحدة مع التصفية الصارمة للموظف
+      var expCloseData = readExpensesAndClosingsSheet_(ss);
+      var finalExpenses = expCloseData.expenses;
+      var finalClosings = expCloseData.dailyClosings;
+
+      if (isEmployeeCaller) {
+        finalExpenses = finalExpenses.filter(function(exp) {
+          return isExpenseBelongsToEmployee_(exp, reqUserTitle, reqUsername);
+        });
+        finalClosings = finalClosings.filter(function(cls) {
+          return isClosingBelongsToEmployee_(cls, reqUserTitle, reqUsername);
+        }).map(function(cls) {
+          return sanitizeClosingForEmployee_(cls);
+        });
+      }
+
       var result = {
         success: true,
+        engineVersion: "V3.6",
         products: products,
         orders: orders,
         debts: debts,
         users: users,
+        expenses: finalExpenses,
+        dailyClosings: finalClosings,
         syncedAt: new Date().toISOString()
       };
 
       return respondOutput(result, callback);
+    }
+
+    // 1.أ جلب تقارير الإغلاق اليومي الموحدة مباشرة (للمالك أو للموظف وفق صلاحياته)
+    if (action === "getDailyClosings") {
+      var gcRole = (params.role || "admin").toString().trim().toLowerCase();
+      var gcUser = (params.username || "").toString().trim().toLowerCase();
+      var gcTitle = (params.userTitle || "").toString().trim().toLowerCase();
+      var ecAll = readExpensesAndClosingsSheet_(ss);
+      var closingsOut = ecAll.dailyClosings;
+      if (gcRole === "employee") {
+        closingsOut = closingsOut.filter(function(c) {
+          return isClosingBelongsToEmployee_(c, gcTitle, gcUser);
+        }).map(function(c) {
+          return sanitizeClosingForEmployee_(c);
+        });
+      }
+      return respondOutput({
+        success: true,
+        engineVersion: "V3.6",
+        dailyClosings: closingsOut,
+        syncedAt: new Date().toISOString()
+      }, callback);
+    }
+
+    // 1.ب احتياطي آمن لحفظ الإغلاق اليومي عبر GET في حال تقييد الشبكة لطلبات POST
+    if (action === "closeDay" && params.closing) {
+      var closingFromGet = {};
+      try {
+        closingFromGet = JSON.parse(params.closing);
+      } catch (errC) {
+        return respondOutput({ success: false, message: "تعذر قراءة بيانات الإغلاق اليومي" }, callback);
+      }
+      var closeGetRes = saveDailyClosingRecord_(ss, closingFromGet, params.transactionId);
+      return respondOutput(closeGetRes, callback);
+    }
+
+    // 1.ج فحص حالة الاتصال بالخادم (ping) وفحص عدم تكرار العمليات (checkTransaction)
+    if (action === "ping") {
+      return respondOutput({
+        success: true,
+        status: "online",
+        system: "RTG Store Engine V3.6",
+        store: ss.getName(),
+        serverTime: new Date().toISOString()
+      }, callback);
+    }
+
+    if (action === "checkTransaction") {
+      var chkTxnId = (params.transactionId || "").toString().trim();
+      var chkInvId = (params.invoiceId || "").toString().trim();
+      var exists = isTransactionRecorded_(ss, chkTxnId, chkInvId);
+      return respondOutput({ success: true, exists: exists }, callback);
     }
 
     // 2. التحقق من تسجيل الدخول (المالك والموظفون)
@@ -1396,51 +1476,90 @@ function doPost(e) {
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
-    // 1. إضافة فاتورة وخصم المخزون تلقائياً
+    // 1. إضافة فاتورة وخصم المخزون تلقائياً (مع حماية منع التكرار عبر invoiceId و transactionId)
     if (action === "addOrder") {
       var ordSheet = ss.getSheetByName("الفواتير");
       if (!ordSheet) ordSheet = ss.insertSheet("الفواتير");
 
+      var newInvId = (payload.invoiceId || ("INV-" + Date.now().toString().slice(-6))).toString().trim();
+      var newTxnId = (payload.transactionId || "").toString().trim();
+
+      // فحص منع التكرار قبل الإضافة أو خصم المخزون
+      if (ordSheet.getLastRow() > 1) {
+        var existingOrds = ordSheet.getDataRange().getValues();
+        for (var chk = 1; chk < existingOrds.length; chk++) {
+          var rowInv = (existingOrds[chk][0] || "").toString().trim();
+          var rowTxn = (existingOrds[chk][14] || "").toString().trim();
+          if (rowInv === newInvId || (newTxnId && rowTxn && rowTxn === newTxnId)) {
+            return ContentService.createTextOutput(JSON.stringify({
+              success: true,
+              duplicate: true,
+              message: "تم تسجيل الفاتورة مسبقاً (حماية منع التكرار)"
+            })).setMimeType(ContentService.MimeType.JSON);
+          }
+        }
+      }
+
+      var calculatedProfit = Number(payload.netProfit || payload.profit) || 0;
+      var discountVal = Number(payload.discount) || 0;
+
+      // خصم الكميات المباعة وحساب صافي الربح بدقة من ورقة المنتجات (يمنع تسريب التكلفة لحساب الموظف)
+      var prodSheet = ss.getSheetByName("المنتجات");
+      var prodRows = (prodSheet && prodSheet.getLastRow() > 1) ? prodSheet.getDataRange().getValues() : [];
+
+      if (payload.cartItems && Array.isArray(payload.cartItems) && prodRows.length > 1) {
+        var serverItemsProfit = 0;
+        var resolvedAllItems = true;
+        for (var itemIdx = 0; itemIdx < payload.cartItems.length; itemIdx++) {
+          var item = payload.cartItems[itemIdx];
+          var matchedCost = null;
+          var itemQty = Number(item.qty || 1);
+          var itemPrice = Number(item.price || 0);
+          for (var r = 1; r < prodRows.length; r++) {
+            if (prodRows[r][0] && prodRows[r][0].toString().trim() === item.code.toString().trim()) {
+              matchedCost = Number(prodRows[r][3]) || 0;
+              var currentQty = Number(prodRows[r][2]) || 0;
+              var updatedQty = Math.max(0, currentQty - itemQty);
+              prodSheet.getRange(r + 1, 3).setValue(updatedQty);
+              prodSheet.getRange(r + 1, 6).setValue(new Date().toLocaleString("ar-LY"));
+              prodRows[r][2] = updatedQty;
+              break;
+            }
+          }
+          if (matchedCost !== null) {
+            serverItemsProfit += (itemPrice - matchedCost) * itemQty;
+          } else {
+            resolvedAllItems = false;
+            serverItemsProfit += (itemPrice - (Number(item.cost) || 0)) * itemQty;
+          }
+        }
+        if (payload.recalculateProfit || calculatedProfit === 0 || resolvedAllItems) {
+          calculatedProfit = serverItemsProfit - discountVal;
+        }
+      }
+
       var row = [
-        payload.invoiceId || ("INV-" + Date.now().toString().slice(-6)),
+        newInvId,
         payload.date || new Date().toLocaleString("ar-LY"),
         payload.productsList || payload.desc || "",
         Number(payload.totalSales || payload.total) || 0,
-        Number(payload.netProfit || payload.profit) || 0,
+        calculatedProfit,
         payload.method || "كاش",
         Number(payload.deliveryFee || payload.delivery) || 0,
-        Number(payload.discount) || 0,
+        discountVal,
         payload.orderStatus || payload.status || "تم التوصيل",
         payload.customerName || payload.cName || "",
         payload.customerPhone || payload.cPhone || "",
         payload.customerBackupPhone || payload.cBackup || "",
         payload.customerArea || payload.cArea || "",
-        payload.cashierName || ""
+        payload.cashierName || "",
+        newTxnId
       ];
 
       ordSheet.appendRow(row);
+      SpreadsheetApp.flush();
 
-      // خصم الكميات المباعة من صفحة المنتجات فوراً
-      if (payload.cartItems && Array.isArray(payload.cartItems)) {
-        var prodSheet = ss.getSheetByName("المنتجات");
-        if (prodSheet && prodSheet.getLastRow() > 1) {
-          var pData = prodSheet.getDataRange().getValues();
-          for (var itemIdx = 0; itemIdx < payload.cartItems.length; itemIdx++) {
-            var item = payload.cartItems[itemIdx];
-            for (var r = 1; r < pData.length; r++) {
-              if (pData[r][0] && pData[r][0].toString().trim() === item.code.toString().trim()) {
-                var currentQty = Number(pData[r][2]) || 0;
-                var updatedQty = Math.max(0, currentQty - Number(item.qty || 1));
-                prodSheet.getRange(r + 1, 3).setValue(updatedQty);
-                prodSheet.getRange(r + 1, 6).setValue(new Date().toLocaleString("ar-LY"));
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      return ContentService.createTextOutput(JSON.stringify({ success: true, message: "تم تسجيل الفاتورة وتحديث المخزون بنجاح" }))
+      return ContentService.createTextOutput(JSON.stringify({ success: true, verified: true, invoiceId: newInvId, message: "تم تسجيل الفاتورة وتحديث المخزون بنجاح" }))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
@@ -1852,6 +1971,152 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
+    // 15. إضافة مصروف جديد في ورقة [المصروفات والإغلاق اليومي] مع منع التكرار
+    if (action === "addExpense") {
+      var expObj = payload.expense || payload;
+      var ecSheet = ensureExpensesClosingSheet_(ss);
+      var expId = (expObj.id || ("EXP-" + Date.now())).toString().trim();
+      var expTxn = (expObj.transactionId || payload.transactionId || expId).toString().trim();
+
+      var ecRows = ecSheet.getDataRange().getValues();
+      for (var ei = 1; ei < ecRows.length; ei++) {
+        var rType = (ecRows[ei][0] || "").toString().trim();
+        var rId = (ecRows[ei][1] || "").toString().trim();
+        var rTxn = (ecRows[ei][2] || "").toString().trim();
+        if ((rType === "مصروف" && rId === expId) || (expTxn && rTxn === expTxn)) {
+          return ContentService.createTextOutput(JSON.stringify({
+            success: true,
+            duplicate: true,
+            message: "المصروف مسجل مسبقاً"
+          })).setMimeType(ContentService.MimeType.JSON);
+        }
+      }
+
+      var expRow = buildExpenseSheetRow_(expObj, expTxn);
+      ecSheet.appendRow(expRow);
+      var appendedExpRow = ecSheet.getLastRow();
+      try {
+        ecSheet.getRange(appendedExpRow, 2, 1, 3).setNumberFormat("@");
+      } catch (fmtErr) {}
+      SpreadsheetApp.flush();
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        verified: true,
+        expenseId: expId,
+        message: "تم حفظ المصروف في الورقة السحابية بنجاح"
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 16. تعديل مصروف موجود في نفس السجل (تحديث في نفس الصف + حفظ سجل التعديل دون تكرار)
+    if (action === "updateExpense") {
+      var updExp = payload.expense || payload;
+      var ecSheetUpd = ensureExpensesClosingSheet_(ss);
+      var updId = (updExp.id || "").toString().trim();
+      var updRows = ecSheetUpd.getDataRange().getValues();
+      var foundExpRow = -1;
+
+      for (var uiIdx = 1; uiIdx < updRows.length; uiIdx++) {
+        if ((updRows[uiIdx][0] || "").toString().trim() === "مصروف" && (updRows[uiIdx][1] || "").toString().trim() === updId) {
+          foundExpRow = uiIdx + 1;
+          break;
+        }
+      }
+
+      var updTxn = (updExp.transactionId || payload.transactionId || updId).toString().trim();
+      var updRowVals = buildExpenseSheetRow_(updExp, updTxn);
+
+      var writtenExpRow = -1;
+      if (foundExpRow > 0) {
+        ecSheetUpd.getRange(foundExpRow, 2, 1, 3).setNumberFormat("@");
+        ecSheetUpd.getRange(foundExpRow, 1, 1, updRowVals.length).setValues([updRowVals]);
+        writtenExpRow = foundExpRow;
+      } else {
+        ecSheetUpd.appendRow(updRowVals);
+        writtenExpRow = ecSheetUpd.getLastRow();
+        try {
+          ecSheetUpd.getRange(writtenExpRow, 2, 1, 3).setNumberFormat("@");
+        } catch (fmtErr2) {}
+      }
+      SpreadsheetApp.flush();
+
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        verified: true,
+        expenseId: updId,
+        message: "تم تحديث المصروف وسجل التعديل بنجاح"
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 17. إغلاق اليوم وحفظ التقرير اليومي المستقل لكل حساب في ورقة [المصروفات والإغلاق اليومي]
+    if (action === "closeDay") {
+      var closingObj = payload.closing || payload;
+      var closeRes = saveDailyClosingRecord_(ss, closingObj, payload.transactionId);
+      return ContentService.createTextOutput(JSON.stringify(closeRes))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 18. إعادة فتح يوم مغلق (صلاحية المالك فقط مع تسجيل السبب - مستقل لكل حساب)
+    if (action === "reopenDay") {
+      var targetDate = normalizeSheetDateYMD_(payload.date || "");
+      var targetClosingId = (payload.closingId || payload.id || "").toString().trim();
+      var targetAccount = (payload.targetAccount || "").toString().trim().toLowerCase();
+      var targetName = (payload.targetName || "").toString().trim().toLowerCase();
+      var ecSheetReopen = ensureExpensesClosingSheet_(ss);
+      var rRows = ecSheetReopen.getDataRange().getValues();
+      var reopenLogEntry = {
+        at: new Date().toLocaleString("ar-LY"),
+        byName: payload.byName || "المالك",
+        byAccount: payload.byAccount || "",
+        action: "إعادة فتح اليوم",
+        reason: payload.reason || "طلب المالك"
+      };
+      var reopenedCount = 0;
+
+      for (var ri = 1; ri < rRows.length; ri++) {
+        var rTypeChk = (rRows[ri][0] || "").toString().trim();
+        if (rTypeChk !== "إغلاق يوم") continue;
+
+        var rIdChk = (rRows[ri][1] || "").toString().trim();
+        var rDateNorm = normalizeSheetDateYMD_(rRows[ri][3]);
+        var rNameChk = (rRows[ri][5] || "").toString().trim().toLowerCase();
+        var rAccChk = (rRows[ri][6] || "").toString().trim().toLowerCase();
+
+        var matchesClosing = targetClosingId
+          ? (rIdChk === targetClosingId)
+          : (rDateNorm === targetDate &&
+             (!targetAccount || rAccChk === targetAccount) &&
+             (!targetName || rNameChk === targetName));
+
+        if (matchesClosing) {
+          var existingJsonStr = (rRows[ri][20] || "").toString().trim();
+          var parsedClosing = null;
+          try { parsedClosing = existingJsonStr ? JSON.parse(existingJsonStr) : null; } catch (eJson) {}
+          if (parsedClosing) {
+            parsedClosing.status = "مفتوح";
+            parsedClosing.overrideLogs = Array.isArray(parsedClosing.overrideLogs) ? parsedClosing.overrideLogs : [];
+            parsedClosing.overrideLogs.push(reopenLogEntry);
+            var updatedRow = buildClosingSheetRow_(parsedClosing, payload.transactionId || parsedClosing.transactionId || ("REOPEN-" + rDateNorm));
+            ecSheetReopen.getRange(ri + 1, 2, 1, 3).setNumberFormat("@");
+            ecSheetReopen.getRange(ri + 1, 1, 1, updatedRow.length).setValues([updatedRow]);
+          } else {
+            ecSheetReopen.getRange(ri + 1, 20).setValue("مفتوح");
+            var prevAudit = (rRows[ri][11] || "").toString();
+            ecSheetReopen.getRange(ri + 1, 12).setValue((prevAudit ? prevAudit + " | " : "") + "إعادة فتح: " + reopenLogEntry.reason);
+          }
+          reopenedCount++;
+          if (targetClosingId) break;
+        }
+      }
+      SpreadsheetApp.flush();
+
+      return ContentService.createTextOutput(JSON.stringify({
+        success: true,
+        verified: true,
+        reopenedCount: reopenedCount,
+        message: "تم إعادة فتح اليوم وتوثيق السبب بنجاح"
+      })).setMimeType(ContentService.MimeType.JSON);
+    }
+
     return ContentService.createTextOutput(JSON.stringify({ success: true, info: "Unhandled action" }))
       .setMimeType(ContentService.MimeType.JSON);
 
@@ -2043,11 +2308,14 @@ function setupStoreSheets() {
     sampleRange.setHorizontalAlignment("center").setVerticalAlignment("middle");
   }
 
+  // 5. ورقة [المصروفات والإغلاق اليومي] الموحدة — ثيم برونزي كحلي #8c491e
+  ensureExpensesClosingSheet_(ss);
+
   // حذف الورقة الفارغة الافتراضية "ورقة 1" أو "Sheet1" لتنظيم الملف
   var defaultNames = ["ورقة 1", "ورقة1", "Sheet1", "Sheet 1"];
   for (var i = 0; i < defaultNames.length; i++) {
     var defSh = ss.getSheetByName(defaultNames[i]);
-    if (defSh && ss.getSheets().length > 4 && defSh.getLastRow() <= 1 && defSh.getLastColumn() <= 1) {
+    if (defSh && ss.getSheets().length > 5 && defSh.getLastRow() <= 1 && defSh.getLastColumn() <= 1) {
       try { ss.deleteSheet(defSh); } catch (e) {}
     }
   }
@@ -2058,12 +2326,13 @@ function setupStoreSheets() {
   try {
     var ui = SpreadsheetApp.getUi();
     var alertLines = [
-      "✓ تم إنشاء وتنسيق الأوراق الأربعة بألوان وهوية منظومة RTG الرسمية (#c5834e):",
+      "✓ تم إنشاء وتنسيق الأوراق الخمس بألوان وهوية منظومة RTG الرسمية (#c5834e):",
       "",
       "1. [المنتجات] — الباركود، الأسعار، المخزن والكميات (لون برونزي)",
       "2. [الفواتير] — سجل المبيعات والزبائن وحساب الأرباح (لون كحلي داكن)",
       "3. [الديون] — سجل الديون والمعاملات والمدفوعات (لون نحاسي داكن)",
       "4. [Users] — حسابات الموظفين وكلمات المرور والصلاحيات (لون برونزي)",
+      "5. [المصروفات والإغلاق اليومي] — سجل المصروفات اليومية، سجل التعديلات، وتقارير الإغلاق اليومي (لون برونزي داكن)",
       "",
       "📌 الخطوة الأخيرة للنشر والربط بالمنظومة:",
       "1. اضغط على زر [نشر (Deploy)] في أعلى الشاشة -> [نشر جديد (New deployment)].",
@@ -2082,6 +2351,434 @@ function setupStoreSheets() {
 }
 
 /**
+ * دوال مساعدة لورقة [المصروفات والإغلاق اليومي] الموحدة ومنع تكرار العمليات
+ */
+function ensureExpensesClosingSheet_(ss) {
+  var sheet = ss.getSheetByName("المصروفات والإغلاق اليومي");
+  var headers = [
+    "نوع السجل",
+    "معرف السجل",
+    "معرف العملية",
+    "التاريخ",
+    "الوقت الكامل",
+    "اسم المستخدم",
+    "الحساب",
+    "الدور",
+    "التصنيف",
+    "قيمة المصروف",
+    "ملاحظة / سبب الصرف",
+    "سجل التعديلات والسبب",
+    "إجمالي المبيعات",
+    "صافي المبيعات",
+    "صافي أرباح المبيعات",
+    "عدد الفواتير",
+    "المرتجعات",
+    "إجمالي المصروفات",
+    "صافي النتيجة النهائية",
+    "حالة اليوم",
+    "البيانات المرجعية"
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet("المصروفات والإغلاق اليومي");
+    sheet.setTabColor("#8c491e");
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    styleRtgHeader(sheet, headers.length, "#8c491e");
+    sheet.setColumnWidth(1, 100);
+    sheet.setColumnWidth(2, 160);
+    sheet.setColumnWidth(3, 170);
+    sheet.setColumnWidth(4, 115);
+    sheet.setColumnWidth(5, 160);
+    sheet.setColumnWidth(6, 140);
+    sheet.setColumnWidth(7, 130);
+    sheet.setColumnWidth(8, 90);
+    sheet.setColumnWidth(9, 130);
+    sheet.setColumnWidth(10, 120);
+    sheet.setColumnWidth(11, 280);
+    sheet.setColumnWidth(12, 260);
+    sheet.setColumnWidth(20, 100);
+    sheet.setColumnWidth(21, 160);
+  } else {
+    if (sheet.getLastRow() === 0 || sheet.getLastColumn() < headers.length) {
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+      styleRtgHeader(sheet, headers.length, "#8c491e");
+    }
+  }
+  try {
+    sheet.getRange(2, 2, Math.max(1, sheet.getMaxRows() - 1), 3).setNumberFormat("@");
+  } catch (eFmt) {}
+  return sheet;
+}
+
+function normalizeSheetDateYMD_(val) {
+  if (!val) return "";
+  if (Object.prototype.toString.call(val) === "[object Date]" && !isNaN(val.getTime())) {
+    try {
+      return Utilities.formatDate(val, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || "GMT+2", "yyyy-MM-dd");
+    } catch (eD) {
+      var yy = val.getFullYear();
+      var mm = ("0" + (val.getMonth() + 1)).slice(-2);
+      var dd = ("0" + val.getDate()).slice(-2);
+      return yy + "-" + mm + "-" + dd;
+    }
+  }
+  var s = val.toString()
+    .replace(/[\\u0660-\\u0669]/g, function(d) { return String(d.charCodeAt(0) - 1632); })
+    .replace(/[\\u06f0-\\u06f9]/g, function(d) { return String(d.charCodeAt(0) - 1776); })
+    .replace(/[\\u200E\\u200F\\u061C\\uFEFF]/g, "")
+    .trim();
+  var mYMD = s.match(/(\\d{4})[\\/-](\\d{1,2})[\\/-](\\d{1,2})/);
+  if (mYMD) {
+    return mYMD[1] + "-" + ("0" + mYMD[2]).slice(-2) + "-" + ("0" + mYMD[3]).slice(-2);
+  }
+  var mDMY = s.match(/(\\d{1,2})[\\/-](\\d{1,2})[\\/-](\\d{4})/);
+  if (mDMY) {
+    return mDMY[3] + "-" + ("0" + mDMY[2]).slice(-2) + "-" + ("0" + mDMY[1]).slice(-2);
+  }
+  var dParsed = new Date(s);
+  if (!isNaN(dParsed.getTime())) {
+    try {
+      return Utilities.formatDate(dParsed, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone() || "GMT+2", "yyyy-MM-dd");
+    } catch (eD2) {}
+  }
+  return s;
+}
+
+function buildClosingUserKey_(obj) {
+  var role = (obj && obj.closedByRole ? obj.closedByRole : "admin").toString().trim().toLowerCase();
+  var acc = (obj && obj.closedByAccount ? obj.closedByAccount : "").toString().trim().toLowerCase();
+  var name = (obj && obj.closedByName ? obj.closedByName : "").toString().trim().toLowerCase();
+  return role + "::" + acc + "::" + name;
+}
+
+function saveDailyClosingRecord_(ss, closingObj, fallbackTxnId) {
+  var ecSheetClose = ensureExpensesClosingSheet_(ss);
+  var closeDate = normalizeSheetDateYMD_(closingObj.date || "");
+  if (!closeDate) {
+    var nowD = new Date();
+    closeDate = normalizeSheetDateYMD_(nowD);
+  }
+  closingObj.date = closeDate;
+
+  var closeRole = (closingObj.closedByRole || "admin").toString().trim().toLowerCase();
+  var closeAcc = (closingObj.closedByAccount || "").toString().trim().toLowerCase();
+  var closeName = (closingObj.closedByName || "").toString().trim().toLowerCase();
+  var safeSlug = (closeAcc || closeName || "user").replace(/[^a-zA-Z0-9\\u0600-\\u06FF_-]+/g, "_");
+  var closeId = (closingObj.id || ("CLOSE-" + closeDate + "__" + closeRole + "__" + safeSlug)).toString().trim();
+  closingObj.id = closeId;
+
+  // عندما يغلق الموظف يومه تُرسل الأرباح كصفر لحماية الخصوصية، لذا يحسب الخادم صافي الربح الحقيقي من ورقة الفواتير للمالك
+  if (closeRole === "employee" && (Number(closingObj.salesNetProfit) || 0) === 0) {
+    try {
+      var ordSheetCalc = ss.getSheetByName("الفواتير");
+      if (ordSheetCalc && ordSheetCalc.getLastRow() > 1) {
+        var oRowsCalc = ordSheetCalc.getDataRange().getValues();
+        var empProfitSum = 0;
+        for (var oi = 1; oi < oRowsCalc.length; oi++) {
+          var oDateYMD = normalizeSheetDateYMD_(oRowsCalc[oi][1]);
+          if (oDateYMD !== closeDate) continue;
+          var oStatus = (oRowsCalc[oi][8] || "").toString().trim();
+          if (oStatus === "راجع" || oStatus === "مرتجع" || oStatus.indexOf("رجع") !== -1) continue;
+          var oCashier = (oRowsCalc[oi][13] || "").toString().trim();
+          if (isRecordForEmployee_(oCashier, closeName, closeAcc)) {
+            empProfitSum += Number(oRowsCalc[oi][4]) || 0;
+          }
+        }
+        closingObj.salesNetProfit = empProfitSum;
+        closingObj.netFinancialResult = empProfitSum - (Number(closingObj.totalExpenses) || 0);
+      }
+    } catch (calcErr) {}
+  }
+
+  var closeTxn = (closingObj.transactionId || fallbackTxnId || ("CLS-" + closeDate + "-" + safeSlug)).toString().trim();
+  closingObj.transactionId = closeTxn;
+
+  var closeRows = ecSheetClose.getDataRange().getValues();
+  var foundCloseRow = -1;
+  var targetUserKey = buildClosingUserKey_(closingObj);
+
+  for (var ci = 1; ci < closeRows.length; ci++) {
+    var cType = (closeRows[ci][0] || "").toString().trim();
+    if (cType !== "إغلاق يوم") continue;
+
+    var cId = (closeRows[ci][1] || "").toString().trim();
+    var cTxn = (closeRows[ci][2] || "").toString().trim();
+    var cDate = normalizeSheetDateYMD_(closeRows[ci][3]);
+    var rowRole = (closeRows[ci][7] || "").toString().trim() === "مالك" ? "admin" : "employee";
+    var rowAcc = (closeRows[ci][6] || "").toString().trim().toLowerCase();
+    var rowName = (closeRows[ci][5] || "").toString().trim().toLowerCase();
+    var rowUserKey = rowRole + "::" + rowAcc + "::" + rowName;
+
+    if (
+      (closeId && cId === closeId) ||
+      (closeTxn && cTxn && cTxn === closeTxn) ||
+      (closeDate && cDate === closeDate && rowUserKey === targetUserKey)
+    ) {
+      foundCloseRow = ci + 1;
+      break;
+    }
+  }
+
+  var closeRowVals = buildClosingSheetRow_(closingObj, closeTxn);
+  var writtenRow = -1;
+  if (foundCloseRow > 0) {
+    ecSheetClose.getRange(foundCloseRow, 2, 1, 3).setNumberFormat("@");
+    ecSheetClose.getRange(foundCloseRow, 1, 1, closeRowVals.length).setValues([closeRowVals]);
+    writtenRow = foundCloseRow;
+  } else {
+    ecSheetClose.appendRow(closeRowVals);
+    writtenRow = ecSheetClose.getLastRow();
+    try {
+      ecSheetClose.getRange(writtenRow, 2, 1, 3).setNumberFormat("@");
+    } catch (fmtErrC) {}
+  }
+
+  SpreadsheetApp.flush();
+
+  return {
+    success: true,
+    verified: true,
+    closingId: closeId,
+    transactionId: closeTxn,
+    date: closeDate,
+    row: writtenRow,
+    message: "تم إغلاق اليوم وحفظ التقرير في السحابة بنجاح"
+  };
+}
+
+function isRecordForEmployee_(cashierName, reqUserTitle, reqUsername) {
+  var c = (cashierName || "").toString().trim().toLowerCase();
+  if (!c) return false;
+  if (c.indexOf("المالك") !== -1 || c.indexOf("المدير العام") !== -1 || c.indexOf("مدير المتجر") !== -1) {
+    return false;
+  }
+  if (reqUserTitle && (c === reqUserTitle || c.indexOf(reqUserTitle) !== -1 || reqUserTitle.indexOf(c) !== -1)) {
+    return true;
+  }
+  if (reqUsername && (c === reqUsername || c.indexOf(reqUsername) !== -1)) {
+    return true;
+  }
+  return false;
+}
+
+function isExpenseBelongsToEmployee_(exp, reqUserTitle, reqUsername) {
+  if (!exp) return false;
+  if (exp.recordedByRole === "admin") return false;
+  var eAcc = (exp.recordedByAccount || "").toString().trim().toLowerCase();
+  var eName = (exp.recordedByName || "").toString().trim().toLowerCase();
+  if (reqUserTitle && (eName === reqUserTitle || eName.indexOf(reqUserTitle) !== -1 || reqUserTitle.indexOf(eName) !== -1)) {
+    return true;
+  }
+  if (reqUsername && eAcc === reqUsername) {
+    return true;
+  }
+  return false;
+}
+
+function isClosingBelongsToEmployee_(cls, reqUserTitle, reqUsername) {
+  if (!cls) return false;
+  if (cls.closedByRole === "admin") return false;
+  var cAcc = (cls.closedByAccount || "").toString().trim().toLowerCase();
+  var cName = (cls.closedByName || "").toString().trim().toLowerCase();
+  if (reqUserTitle && (cName === reqUserTitle || cName.indexOf(reqUserTitle) !== -1 || reqUserTitle.indexOf(cName) !== -1)) {
+    return true;
+  }
+  if (reqUsername && cAcc === reqUsername) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeClosingForEmployee_(cls) {
+  return {
+    id: cls.id,
+    transactionId: cls.transactionId,
+    date: cls.date,
+    closedAt: cls.closedAt,
+    closedByName: cls.closedByName,
+    closedByAccount: cls.closedByAccount,
+    closedByRole: cls.closedByRole,
+    status: cls.status,
+    grossSales: Number(cls.grossSales) || 0,
+    netSales: Number(cls.netSales) || 0,
+    salesNetProfit: 0,
+    invoicesCount: Number(cls.invoicesCount) || 0,
+    returnsCount: Number(cls.returnsCount) || 0,
+    returnsTotal: Number(cls.returnsTotal) || 0,
+    totalExpenses: Number(cls.totalExpenses) || 0,
+    netFinancialResult: 0,
+    expensesSnapshot: Array.isArray(cls.expensesSnapshot) ? cls.expensesSnapshot : [],
+    overrideLogs: Array.isArray(cls.overrideLogs) ? cls.overrideLogs : []
+  };
+}
+
+function buildExpenseSheetRow_(exp, txnId) {
+  var edits = Array.isArray(exp.editHistory) ? exp.editHistory : [];
+  var auditText = edits.map(function(ed) {
+    return "[" + (ed.editedAt || "") + " - " + (ed.editedByName || "") + ": من " + ed.previousAmount + " إلى " + ed.newAmount + (ed.overrideReason ? " | سبب: " + ed.overrideReason : "") + "]";
+  }).join(" ، ");
+
+  return [
+    "مصروف",
+    exp.id || ("EXP-" + Date.now()),
+    txnId || exp.transactionId || exp.id || "",
+    normalizeSheetDateYMD_(exp.date || ""),
+    exp.timestamp || new Date().toLocaleString("ar-LY"),
+    exp.recordedByName || "",
+    exp.recordedByAccount || "",
+    exp.recordedByRole === "admin" ? "مالك" : "موظف",
+    exp.category || "أخرى",
+    Number(exp.amount) || 0,
+    exp.note || "",
+    auditText || "لا توجد تعديلات",
+    "",
+    "",
+    "",
+    "",
+    "",
+    Number(exp.amount) || 0,
+    "",
+    exp.recordedDuringClose ? "مسجل أثناء الإغلاق" : "مسجل يومياً",
+    JSON.stringify(exp)
+  ];
+}
+
+function buildClosingSheetRow_(closing, txnId) {
+  var overrides = Array.isArray(closing.overrideLogs) ? closing.overrideLogs : [];
+  var overrideText = overrides.map(function(ov) {
+    return "[" + (ov.at || "") + " - " + (ov.byName || "") + ": " + (ov.action || "") + " (" + (ov.reason || "") + ")]";
+  }).join(" ، ");
+
+  var snap = Array.isArray(closing.expensesSnapshot) ? closing.expensesSnapshot : [];
+  var snapSummary = snap.length > 0
+    ? " | تفاصيل المصروفات: " + snap.map(function(s) {
+        return (s.category || "مصروف") + " (" + (Number(s.amount) || 0).toFixed(2) + " د.ل" + (s.note ? " - " + s.note : "") + ")";
+      }).join(" ؛ ")
+    : " | لا توجد مصروفات";
+
+  var cleanDate = normalizeSheetDateYMD_(closing.date || "");
+
+  return [
+    "إغلاق يوم",
+    closing.id || ("CLOSE-" + (cleanDate || Date.now())),
+    txnId || closing.transactionId || closing.id || "",
+    cleanDate,
+    closing.closedAt || new Date().toLocaleString("ar-LY"),
+    closing.closedByName || "",
+    closing.closedByAccount || "",
+    closing.closedByRole === "admin" ? "مالك" : "موظف",
+    "إغلاق نهاية اليوم",
+    Number(closing.totalExpenses) || 0,
+    "تقرير إغلاق اليوم المعتمد (" + (closing.closedByRole === "admin" ? "المالك" : "موظف") + ")" + snapSummary,
+    overrideText || "إغلاق اعتيادي",
+    Number(closing.grossSales) || 0,
+    Number(closing.netSales) || 0,
+    Number(closing.salesNetProfit) || 0,
+    Number(closing.invoicesCount) || 0,
+    Number(closing.returnsTotal) || 0,
+    Number(closing.totalExpenses) || 0,
+    Number(closing.netFinancialResult) || 0,
+    closing.status || "مغلق",
+    JSON.stringify(closing)
+  ];
+}
+
+function readExpensesAndClosingsSheet_(ss) {
+  var expenses = [];
+  var dailyClosings = [];
+  var sheet = ss.getSheetByName("المصروفات والإغلاق اليومي");
+  if (!sheet || sheet.getLastRow() <= 1) {
+    return { expenses: expenses, dailyClosings: dailyClosings };
+  }
+
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var rType = (rows[i][0] || "").toString().trim();
+    var jsonRaw = (rows[i][20] || "").toString().trim();
+    var normDate = normalizeSheetDateYMD_(rows[i][3]);
+    if (rType === "مصروف") {
+      if (jsonRaw) {
+        try {
+          var parsedExp = JSON.parse(jsonRaw);
+          if (normDate && !parsedExp.date) parsedExp.date = normDate;
+          expenses.push(parsedExp);
+          continue;
+        } catch (e1) {}
+      }
+      expenses.push({
+        id: (rows[i][1] || ("EXP-" + i)).toString(),
+        transactionId: (rows[i][2] || "").toString(),
+        date: normDate,
+        timestamp: (rows[i][4] || "").toString(),
+        recordedByName: (rows[i][5] || "").toString(),
+        recordedByAccount: (rows[i][6] || "").toString(),
+        recordedByRole: (rows[i][7] || "").toString() === "مالك" ? "admin" : "employee",
+        category: (rows[i][8] || "أخرى").toString(),
+        amount: Number(rows[i][9]) || 0,
+        note: (rows[i][10] || "").toString(),
+        editHistory: []
+      });
+    } else if (rType === "إغلاق يوم") {
+      if (jsonRaw) {
+        try {
+          var parsedCls = JSON.parse(jsonRaw);
+          if (normDate) parsedCls.date = normDate;
+          dailyClosings.push(parsedCls);
+          continue;
+        } catch (e2) {}
+      }
+      dailyClosings.push({
+        id: (rows[i][1] || ("CLOSE-" + i)).toString(),
+        transactionId: (rows[i][2] || "").toString(),
+        date: normDate,
+        closedAt: (rows[i][4] || "").toString(),
+        closedByName: (rows[i][5] || "").toString(),
+        closedByAccount: (rows[i][6] || "").toString(),
+        closedByRole: (rows[i][7] || "").toString() === "مالك" ? "admin" : "employee",
+        grossSales: Number(rows[i][12]) || 0,
+        netSales: Number(rows[i][13]) || 0,
+        salesNetProfit: Number(rows[i][14]) || 0,
+        invoicesCount: Number(rows[i][15]) || 0,
+        returnsCount: 0,
+        returnsTotal: Number(rows[i][16]) || 0,
+        totalExpenses: Number(rows[i][17]) || 0,
+        netFinancialResult: Number(rows[i][18]) || 0,
+        status: (rows[i][19] || "مغلق").toString(),
+        expensesSnapshot: [],
+        overrideLogs: []
+      });
+    }
+  }
+  return { expenses: expenses, dailyClosings: dailyClosings };
+}
+
+function isTransactionRecorded_(ss, txnId, invId) {
+  if (!txnId && !invId) return false;
+  var ordSheet = ss.getSheetByName("الفواتير");
+  if (ordSheet && ordSheet.getLastRow() > 1) {
+    var oData = ordSheet.getDataRange().getValues();
+    for (var i = 1; i < oData.length; i++) {
+      var rInv = (oData[i][0] || "").toString().trim();
+      var rTxn = (oData[i][14] || "").toString().trim();
+      if ((invId && rInv === invId) || (txnId && rTxn === txnId)) {
+        return true;
+      }
+    }
+  }
+  var ecSheet = ss.getSheetByName("المصروفات والإغلاق اليومي");
+  if (ecSheet && ecSheet.getLastRow() > 1) {
+    var ecData = ecSheet.getDataRange().getValues();
+    for (var j = 1; j < ecData.length; j++) {
+      var rId = (ecData[j][1] || "").toString().trim();
+      var eTxn = (ecData[j][2] || "").toString().trim();
+      if ((txnId && eTxn === txnId) || (invId && (rId === invId || rId.indexOf(invId) !== -1))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * فحص حالة وتوفر أوراق العمل وإحصائيات المتجر
  */
 function checkStoreStatus() {
@@ -2090,11 +2787,13 @@ function checkStoreStatus() {
   var ordSheet = ss.getSheetByName("الفواتير");
   var debtSheet = ss.getSheetByName("الديون");
   var userSheet = ss.getSheetByName("Users") || ss.getSheetByName("المستخدمين والصلاحيات");
+  var expCloseSheet = ss.getSheetByName("المصروفات والإغلاق اليومي");
 
   var pCount = prodSheet ? Math.max(0, prodSheet.getLastRow() - 1) : "ورقة غير موجودة";
   var oCount = ordSheet ? Math.max(0, ordSheet.getLastRow() - 1) : "ورقة غير موجودة";
   var dCount = debtSheet ? Math.max(0, debtSheet.getLastRow() - 1) : "ورقة غير موجودة";
   var uCount = userSheet ? Math.max(0, userSheet.getLastRow() - 1) : "ورقة غير موجودة";
+  var ecCount = expCloseSheet ? Math.max(0, expCloseSheet.getLastRow() - 1) : "ورقة غير مهيأة بعد";
 
   var msgLines = [
     "📊 إحصائيات وجاهزية بيانات المتجر:",
@@ -2103,9 +2802,11 @@ function checkStoreStatus() {
     "• عدد الفواتير: " + oCount,
     "• قيود الديون: " + dCount,
     "• حسابات الموظفين: " + uCount,
+    "• المصروفات والإغلاق اليومي: " + ecCount,
     "",
     "الهوية البصرية وألوان RTG: مطبقة بنجاح ✓",
-    "المنظومة جاهزة للربط والعمل السحابي المتكامل!"
+    "حماية منع تكرار الفواتير: مفعلة ✓",
+    "استقلال الإغلاق اليومي وعزل الصلاحيات (V3.6): مفعل ✓"
   ];
   var msg = msgLines.join("\\n");
 
@@ -2123,8 +2824,8 @@ function showAboutRtg() {
   var infoLines = [
     "✨ منظومة RTG-SESTEM المتطورة ✨",
     "",
-    "محرك المتجر السحابي v3.5 (Google Sheets Cloud Engine)",
-    "إدارة المبيعات، المخزون، الفواتير، الديون، والصلاحيات الذكية (RBAC)",
+    "محرك المتجر السحابي V3.6 (Google Sheets Cloud Engine)",
+    "إدارة المبيعات، المخزون، الفواتير، الديون، المصروفات والإغلاق اليومي المستقل، وعزل الصلاحيات (RBAC)",
     "الهوية البصرية: ثيم RTG البرونزي الرسمي (#c5834e)",
     "",
     "جميع الحقوق محفوظة لمنظومة RTG SYSTEM"

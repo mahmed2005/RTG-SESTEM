@@ -22,7 +22,8 @@ interface OrdersListProps {
 function generateOrdersReportText(
   filteredOrders: Order[],
   shopName: string,
-  userTitle?: string
+  userTitle?: string,
+  hideProfit = false
 ): string {
   const now = new Date().toLocaleDateString("ar-LY");
   let totalSales = 0;
@@ -50,7 +51,9 @@ function generateOrdersReportText(
   text += `───────────────────\n`;
   text += `🧾 *إجمالي عدد الفواتير:* ${filteredOrders.length} (${validCount} ناجحة • ${returnCount} مرتجعة)\n`;
   text += `💰 *إجمالي المبيعات:* ${totalSales.toFixed(2)} د.ل\n`;
-  text += `📈 *صافي الأرباح:* ${totalProfit.toFixed(2)} د.ل\n`;
+  if (!hideProfit) {
+    text += `📈 *صافي الأرباح:* ${totalProfit.toFixed(2)} د.ل\n`;
+  }
   text += `───────────────────\n`;
   text += `📋 *أبرز الفواتير:*\n`;
 
@@ -70,7 +73,8 @@ function generateOrdersReportText(
 function buildOrdersReportHtml(
   filteredOrders: Order[],
   shopName: string,
-  userTitle?: string
+  userTitle?: string,
+  hideProfit = false
 ): string {
   const todayDate = new Date().toLocaleDateString("ar-LY", {
     year: "numeric",
@@ -108,9 +112,13 @@ function buildOrdersReportHtml(
           <td style="padding: 7px 10px; font-family: monospace;">${o.cPhone || "-"}</td>
           <td style="padding: 7px 10px;">${o.method}</td>
           <td style="padding: 7px 10px; text-align: left; font-family: monospace; font-weight: bold;">${totalVal.toFixed(2)} د.ل</td>
-          <td style="padding: 7px 10px; text-align: left; font-family: monospace; color: ${isRet ? '#dc2626' : '#16a34a'}; font-weight: bold;">
+          ${
+            !hideProfit
+              ? `<td style="padding: 7px 10px; text-align: left; font-family: monospace; color: ${isRet ? '#dc2626' : '#16a34a'}; font-weight: bold;">
             ${profitVal.toFixed(2)} د.ل
-          </td>
+          </td>`
+              : ""
+          }
           <td style="padding: 7px 10px; text-align: center;">
             <span style="display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 10px; font-weight: bold; background: ${isRet ? '#fee2e2; color: #991b1b;' : '#dcfce7; color: #166534;'}">
               ${isRet ? 'مرتجع للمخزن' : o.status || 'مكتملة'}
@@ -160,17 +168,21 @@ function buildOrdersReportHtml(
           <div class="stat-title">إجمالي المبيعات المؤكدة</div>
           <div class="stat-val">${totalAmount.toFixed(2)} د.ل</div>
         </div>
-        <div class="stat" style="background: #ecfdf5; border-color: #a7f3d0;">
+        ${
+          !hideProfit
+            ? `<div class="stat" style="background: #ecfdf5; border-color: #a7f3d0;">
           <div class="stat-title" style="color: #065f46;">صافي الأرباح الحقيقي</div>
           <div class="stat-val" style="color: #047857;">${totalProfits.toFixed(2)} د.ل</div>
-        </div>
+        </div>`
+            : ""
+        }
         <div class="stat">
           <div class="stat-title">عدد الفواتير</div>
           <div class="stat-val">${filteredOrders.length}</div>
         </div>
         <div class="stat" style="background: #fff1f2; border-color: #fecdd3;">
           <div class="stat-title" style="color: #9f1239;">الفواتير المرتجعة</div>
-          <div class="stat-val" style="color: #be123c;">${returnsCount} (أرباحها: 0 د.ل)</div>
+          <div class="stat-val" style="color: #be123c;">${returnsCount}${hideProfit ? "" : " (أرباحها: 0 د.ل)"}</div>
         </div>
       </div>
 
@@ -183,7 +195,7 @@ function buildOrdersReportHtml(
             <th>الهاتف</th>
             <th>طريقة الدفع</th>
             <th style="text-align: left;">المبلغ الإجمالي</th>
-            <th style="text-align: left;">صافي الربح</th>
+            ${!hideProfit ? `<th style="text-align: left;">صافي الربح</th>` : ""}
             <th style="text-align: center;">الحالة</th>
           </tr>
         </thead>
@@ -404,7 +416,7 @@ export const OrdersList: React.FC<OrdersListProps> = ({
       "المنطقة",
       "طريقة الدفع",
       "المبلغ الإجمالي",
-      "صافي الربح",
+      ...(!isEmployee ? ["صافي الربح"] : []),
       "الحالة",
     ];
     const rows = filteredOrders.map((o) => [
@@ -415,7 +427,7 @@ export const OrdersList: React.FC<OrdersListProps> = ({
       `"${o.cArea || ""}"`,
       `"${o.method}"`,
       o.total,
-      o.profit,
+      ...(!isEmployee ? [o.profit] : []),
       `"${o.status}"`,
     ]);
     const csvContent =
@@ -434,7 +446,7 @@ export const OrdersList: React.FC<OrdersListProps> = ({
     soundFx.playSuccess();
     if (filteredOrders.length === 0) return;
 
-    const html = buildOrdersReportHtml(filteredOrders, shopName, currentUser?.userTitle);
+    const html = buildOrdersReportHtml(filteredOrders, shopName, currentUser?.userTitle, isEmployee);
     printService.showDocument({
       title: `كشف فواتير المبيعات - ${shopName}`,
       html,
@@ -679,7 +691,7 @@ export const OrdersList: React.FC<OrdersListProps> = ({
                           <span className={isReturned ? "line-through text-slate-400" : ""}>
                             {o.total.toFixed(2)} د.ل
                           </span>
-                          {!isReturned && (
+                          {!isReturned && !isEmployee && (
                             <span className="block text-[10px] text-emerald-600 dark:text-emerald-400 font-normal">
                               + {o.profit.toFixed(2)} ربح
                             </span>
@@ -895,10 +907,10 @@ export const OrdersList: React.FC<OrdersListProps> = ({
           onClose={() => setIsReportShareOpen(false)}
           title={`تقرير فواتير المبيعات (${filteredOrders.length} فاتورة)`}
           subtitle={`المتجر: ${shopName} • التاريخ: ${new Date().toLocaleDateString("ar-LY")}`}
-          htmlContent={buildOrdersReportHtml(filteredOrders, shopName, currentUser?.userTitle)}
+          htmlContent={buildOrdersReportHtml(filteredOrders, shopName, currentUser?.userTitle, isEmployee)}
           fileName={`تقرير-فواتير-${todayStr}`}
           shopName={shopName}
-          shareText={generateOrdersReportText(filteredOrders, shopName, currentUser?.userTitle)}
+          shareText={generateOrdersReportText(filteredOrders, shopName, currentUser?.userTitle, isEmployee)}
         />
       )}
     </div>

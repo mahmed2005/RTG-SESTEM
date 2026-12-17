@@ -1,10 +1,12 @@
-import React, { useState } from "react";
-import { Product, ProductsMap } from "../types";
+import React, { useMemo, useState } from "react";
+import { Product, ProductsMap, UserSession } from "../types";
 import { soundFx } from "../services/soundEffects";
 import { printService } from "../services/printHelper";
+import { calculateInventoryCapital } from "../services/financialHelper";
 
 interface InventoryManagerProps {
   products: ProductsMap;
+  currentUser?: UserSession | null;
   onAddProduct: (code: string, product: Product) => void;
   onUpdateProduct: (oldCode: string, newCode: string, product: Product) => void;
   onRestockProduct: (code: string, additionalQty: number) => void;
@@ -15,6 +17,7 @@ interface InventoryManagerProps {
 
 export const InventoryManager: React.FC<InventoryManagerProps> = ({
   products,
+  currentUser,
   onAddProduct,
   onUpdateProduct,
   onRestockProduct,
@@ -22,6 +25,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
   showToast,
   shopName = "RTG-SESTEM",
 }) => {
+  const isEmployee = currentUser?.role === "employee";
+  const capitalSummary = useMemo(() => calculateInventoryCapital(products), [products]);
   // Search & Filter
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState<"all" | "in_stock" | "low_stock" | "out_of_stock">("all");
@@ -91,7 +96,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       showToast("يرجى إدخال سعر بيع صحيح", "error");
       return;
     }
-    const finalCost = isNaN(costNum) || costNum < 0 ? item.cost : costNum;
+    const finalCost = isEmployee
+      ? item.cost
+      : isNaN(costNum) || costNum < 0
+      ? item.cost
+      : costNum;
 
     onUpdateProduct(quickPriceCode, quickPriceCode, {
       ...item,
@@ -147,7 +156,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     e.preventDefault();
     const cleanCode = addBarcode.trim();
     const cleanName = addName.trim();
-    const costNum = Number(addCost);
+    const costNum = isEmployee ? 0 : Number(addCost);
     const priceNum = Number(addPrice);
     const qtyNum = Number(addQty);
 
@@ -163,7 +172,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       showToast(`الباركود (${cleanCode}) مسجل مسبقاً لمنتج آخر!`, "error");
       return;
     }
-    if (isNaN(costNum) || costNum < 0) {
+    if (!isEmployee && (isNaN(costNum) || costNum < 0)) {
       showToast("يرجى إدخال سعر تكلفة صحيح", "error");
       return;
     }
@@ -200,9 +209,10 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
     e.preventDefault();
     if (!editProductCode) return;
 
+    const existingItem = products[editProductCode];
     const cleanNewCode = editBarcode.trim();
     const cleanName = editName.trim();
-    const costNum = Number(editCost);
+    const costNum = isEmployee ? (existingItem?.cost || 0) : Number(editCost);
     const priceNum = Number(editPrice);
     const qtyNum = Number(editQty);
 
@@ -218,7 +228,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       showToast(`الباركود (${cleanNewCode}) مستخدم بالفعل لمنتج آخر!`, "error");
       return;
     }
-    if (isNaN(costNum) || costNum < 0) {
+    if (!isEmployee && (isNaN(costNum) || costNum < 0)) {
       showToast("يرجى إدخال سعر تكلفة صحيح", "error");
       return;
     }
@@ -277,16 +287,24 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       return;
     }
 
-    const headers = ["الباركود", "اسم المنتج", "الكمية بالمخزن", "سعر التكلفة (د.ل)", "سعر البيع (د.ل)", "إجمالي التكلفة", "إجمالي القيمة البيعية"];
+    const headers = [
+      "الباركود",
+      "اسم المنتج",
+      "الكمية بالمخزن",
+      ...(!isEmployee ? ["سعر التكلفة (د.ل)"] : []),
+      "سعر البيع (د.ل)",
+      ...(!isEmployee ? ["إجمالي التكلفة"] : []),
+      "إجمالي القيمة البيعية",
+    ];
     const rows = keys.map((k) => {
       const p = products[k];
       return [
         `"${k}"`,
         `"${p.name.replace(/"/g, '""')}"`,
         p.qty,
-        p.cost,
+        ...(!isEmployee ? [p.cost] : []),
         p.price,
-        (p.qty * p.cost).toFixed(2),
+        ...(!isEmployee ? [(p.qty * p.cost).toFixed(2)] : []),
         (p.qty * p.price).toFixed(2),
       ].join(",");
     });
@@ -363,11 +381,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             <td style="padding: 7px 10px; border: 1px solid #cbd5e1; font-family: monospace; font-weight: bold; direction: ltr; text-align: center;">${code}</td>
             <td style="padding: 7px 10px; border: 1px solid #cbd5e1; font-weight: bold;">${p.name}</td>
             <td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center; font-weight: bold; font-family: monospace;">${q}</td>
-            <td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${c.toFixed(2)} د.ل</td>
+            ${!isEmployee ? `<td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${c.toFixed(2)} د.ل</td>` : ""}
             <td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace; font-weight: bold; color: #a6632f;">${pr.toFixed(2)} د.ل</td>
-            <td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${totalC.toFixed(2)} د.ل</td>
+            ${!isEmployee ? `<td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${totalC.toFixed(2)} د.ل</td>` : ""}
             <td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace; font-weight: bold;">${totalR.toFixed(2)} د.ل</td>
-            <td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace; color: #047857;">${profit.toFixed(2)} د.ل</td>
+            ${!isEmployee ? `<td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace; color: #047857;">${profit.toFixed(2)} د.ل</td>` : ""}
             <td style="padding: 7px 10px; border: 1px solid #cbd5e1; text-align: center;">
               <span style="background: ${statusBg}; color: ${statusColor}; padding: 2px 8px; border-radius: 9999px; font-size: 10px; font-weight: bold;">${statusText}</span>
             </td>
@@ -391,7 +409,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           .title { font-size: 20px; font-weight: 900; color: #0f172a; }
           .subtitle { font-size: 13px; color: #a6632f; font-weight: bold; margin-top: 3px; }
           .date { font-size: 11px; color: #64748b; margin-top: 4px; }
-          .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
+          .grid { display: grid; grid-template-columns: repeat(${isEmployee ? 3 : 5}, 1fr); gap: 10px; margin-bottom: 16px; }
           .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; text-align: right; background: #f8fafc; }
           .card-title { font-size: 10px; color: #64748b; font-weight: bold; margin-bottom: 3px; }
           .card-value { font-size: 16px; font-weight: 900; font-family: monospace; color: #0f172a; }
@@ -404,7 +422,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
       <body>
         <div class="header">
           <div class="title">${shopName} — تقرير جرد المخزون الشامل</div>
-          <div class="subtitle">بيان تفصيلي بأسعار التكلفة وسعر البيع والقيمة السوقية للمخزن</div>
+          <div class="subtitle">${isEmployee ? "بيان الكميات المتوفرة وأسعار البيع للمخزن" : "بيان تفصيلي بأسعار التكلفة وسعر البيع والقيمة السوقية للمخزن"}</div>
           <div class="date">تاريخ ووقت إصدار التقرير: ${todayDate}</div>
         </div>
 
@@ -414,21 +432,29 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             <div class="card-value">${entries.length} صنف</div>
             <div class="card-sub" style="color: #64748b;">${totalPieces} قطعة متوفرة</div>
           </div>
-          <div class="card">
-            <div class="card-title">القيمة بسعر التكلفة (جملة)</div>
+          ${
+            !isEmployee
+              ? `<div class="card">
+            <div class="card-title">رأس المال (تكلفة المخزون)</div>
             <div class="card-value">${totalCostVal.toFixed(2)} د.ل</div>
             <div class="card-sub" style="color: #64748b;">رأس المال المستثمر</div>
-          </div>
+          </div>`
+              : ""
+          }
           <div class="card">
             <div class="card-title">القيمة بسعر البيع (مفرق)</div>
             <div class="card-value">${totalRetailVal.toFixed(2)} د.ل</div>
             <div class="card-sub" style="color: #64748b;">العائد الإجمالي المتوقع</div>
           </div>
-          <div class="card" style="background: #ecfdf5; border-color: #a7f3d0;">
+          ${
+            !isEmployee
+              ? `<div class="card" style="background: #ecfdf5; border-color: #a7f3d0;">
             <div class="card-title" style="color: #065f46;">صافي الأرباح المتوقعة</div>
             <div class="card-value" style="color: #047857;">+${totalExpectedMargin.toFixed(2)} د.ل</div>
             <div class="card-sub" style="color: #047857;">هامش ربح المخزون</div>
-          </div>
+          </div>`
+              : ""
+          }
           <div class="card" style="background: #fff1f2; border-color: #fecdd3;">
             <div class="card-title" style="color: #9f1239;">تنبيهات المخزون</div>
             <div class="card-value" style="color: #be123c;">${outCount + lowCount} منتج</div>
@@ -443,11 +469,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               <th>الباركود</th>
               <th style="text-align: right;">اسم السلعة / المنتج</th>
               <th>الكمية</th>
-              <th>سعر التكلفة</th>
+              ${!isEmployee ? `<th>سعر التكلفة</th>` : ""}
               <th>سعر البيع</th>
-              <th>إجمالي التكلفة</th>
+              ${!isEmployee ? `<th>إجمالي التكلفة</th>` : ""}
               <th>إجمالي البيع</th>
-              <th>الربح المتوقع</th>
+              ${!isEmployee ? `<th>الربح المتوقع</th>` : ""}
               <th>حالة المخزون</th>
             </tr>
           </thead>
@@ -458,11 +484,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             <tr style="background: #f8fafc; font-weight: 900;">
               <td colspan="3" style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: right;">الإجمالي العام</td>
               <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${totalPieces}</td>
+              ${!isEmployee ? `<td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">-</td>` : ""}
               <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">-</td>
-              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">-</td>
-              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${totalCostVal.toFixed(2)} د.ل</td>
+              ${!isEmployee ? `<td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${totalCostVal.toFixed(2)} د.ل</td>` : ""}
               <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace;">${totalRetailVal.toFixed(2)} د.ل</td>
-              <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace; color: #047857;">+${totalExpectedMargin.toFixed(2)} د.ل</td>
+              ${!isEmployee ? `<td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center; font-family: monospace; color: #047857;">+${totalExpectedMargin.toFixed(2)} د.ل</td>` : ""}
               <td style="padding: 8px 10px; border: 1px solid #cbd5e1; text-align: center;">-</td>
             </tr>
           </tfoot>
@@ -670,8 +696,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
 
   return (
     <div className="space-y-4 animate-fadeInUp">
-      {/* 4 Summary Inventory Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {/* Summary Inventory Stat Cards */}
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${isEmployee ? "lg:grid-cols-3" : "lg:grid-cols-4"} gap-3.5`}>
         <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between text-right card-hover">
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-slate-500 dark:text-slate-400 text-xs font-semibold">إجمالي الأصناف</span>
@@ -687,20 +713,27 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between text-right card-hover">
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-slate-500 dark:text-slate-400 text-xs font-semibold">قيمة التكلفة (الجملة)</span>
-            <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center text-xs">
-              <i className="fa-solid fa-calculator"></i>
+        {!isEmployee && (
+          <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between text-right card-hover">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-slate-500 dark:text-slate-400 text-xs font-semibold">رأس المال (تكلفة المخزون)</span>
+              <div className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center text-xs">
+                <i className="fa-solid fa-calculator"></i>
+              </div>
+            </div>
+            <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
+              {capitalSummary.totalCapital.toFixed(2)} <span className="text-xs font-normal text-slate-500">د.ل</span>
+            </div>
+            <div className="text-[11px] text-amber-600 dark:text-amber-400 font-medium mt-1 space-y-0.5">
+              <div>الكمية × تكلفة الشراء لكل صنف</div>
+              {capitalSummary.missingCostCount > 0 && (
+                <div className="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold inline-block">
+                  تنبيه: {capitalSummary.missingCostCount} منتج دون سعر تكلفة
+                </div>
+              )}
             </div>
           </div>
-          <div className="text-2xl font-bold text-slate-900 dark:text-white font-mono">
-            {totalWholesaleValue.toFixed(2)} <span className="text-xs font-normal text-slate-500">د.ل</span>
-          </div>
-          <div className="text-[11px] text-amber-600 dark:text-amber-400 font-medium mt-1">
-            رأس المال المقيد في البضاعة
-          </div>
-        </div>
+        )}
 
         <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex flex-col justify-between text-right card-hover">
           <div className="flex items-center justify-between mb-1.5">
@@ -713,7 +746,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
             {totalRetailValue.toFixed(2)} <span className="text-xs font-normal text-slate-500">د.ل</span>
           </div>
           <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-            أرباح متوقعة: +{expectedProfit.toFixed(2)} د.ل
+            {isEmployee ? "بأسعار البيع المعتمدة" : `أرباح متوقعة: +${expectedProfit.toFixed(2)} د.ل`}
           </div>
         </div>
 
@@ -811,7 +844,7 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               <option value="name">ترتيب: بالاسم أبجدياً</option>
               <option value="qty">ترتيب: بالأعلى كمية</option>
               <option value="price">ترتيب: بالأعلى سعر بيع</option>
-              <option value="cost">ترتيب: بالأعلى سعر تكلفة</option>
+              {!isEmployee && <option value="cost">ترتيب: بالأعلى سعر تكلفة</option>}
             </select>
           </div>
         </div>
@@ -826,16 +859,16 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 <th className="py-3 px-3.5">الباركود / الكود</th>
                 <th className="py-3 px-3.5">اسم السلعة / المنتج</th>
                 <th className="py-3 px-3 text-center">حالة المخزون والكمية</th>
-                <th className="py-3 px-3.5 text-center">سعر التكلفة (الجملة)</th>
+                {!isEmployee && <th className="py-3 px-3.5 text-center">سعر التكلفة (الجملة)</th>}
                 <th className="py-3 px-3.5 text-center">سعر البيع (القطاعي)</th>
-                <th className="py-3 px-3.5 text-center">هامش الربح</th>
+                {!isEmployee && <th className="py-3 px-3.5 text-center">هامش الربح</th>}
                 <th className="py-3 px-3.5 text-center">أزرار التحكم (السعر والكود والإجراءات)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
+                  <td colSpan={isEmployee ? 5 : 7} className="py-12 text-center text-slate-400">
                     <i className="fa-solid fa-box-open text-3xl mb-2 block opacity-40"></i>
                     <p className="font-bold text-sm">لا توجد منتجات مطابقة للبحث</p>
                     <p className="text-[11px] mt-1 text-slate-500">
@@ -912,9 +945,11 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                       <td className="py-3 px-3 text-center">{stockBadge}</td>
 
                       {/* Cost */}
-                      <td className="py-3 px-3.5 text-center font-mono font-bold text-slate-600 dark:text-slate-300">
-                        {cost.toFixed(2)} <span className="text-[10px] font-normal text-slate-400">د.ل</span>
-                      </td>
+                      {!isEmployee && (
+                        <td className="py-3 px-3.5 text-center font-mono font-bold text-slate-600 dark:text-slate-300">
+                          {cost.toFixed(2)} <span className="text-[10px] font-normal text-slate-400">د.ل</span>
+                        </td>
+                      )}
 
                       {/* Price with Quick Price Edit Button */}
                       <td className="py-3 px-3.5 text-center">
@@ -932,18 +967,20 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                       </td>
 
                       {/* Margin */}
-                      <td className="py-3 px-3.5 text-center">
-                        <span
-                          className={`font-mono font-bold text-xs ${
-                            profitMargin >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-500"
-                          }`}
-                        >
-                          +{profitMargin.toFixed(2)} د.ل
-                        </span>
-                        <span className="block text-[10px] text-slate-400 font-mono">
-                          ({profitPct}%)
-                        </span>
-                      </td>
+                      {!isEmployee && (
+                        <td className="py-3 px-3.5 text-center">
+                          <span
+                            className={`font-mono font-bold text-xs ${
+                              profitMargin >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-red-500"
+                            }`}
+                          >
+                            +{profitMargin.toFixed(2)} د.ل
+                          </span>
+                          <span className="block text-[10px] text-slate-400 font-mono">
+                            ({profitPct}%)
+                          </span>
+                        </td>
+                      )}
 
                       {/* Full Action Controls on the left after price */}
                       <td className="py-3 px-3.5">
@@ -1073,22 +1110,24 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               </div>
 
               {/* Prices Grid */}
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    سعر التكلفة (الجملة) *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    required
-                    value={addCost}
-                    onChange={(e) => setAddCost(e.target.value === "" ? "" : Number(e.target.value))}
-                    placeholder="0.00"
-                    className="w-full px-3 py-2 text-xs font-mono font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg outline-none focus:border-[#c5834e] text-slate-900 dark:text-white"
-                  />
-                </div>
+              <div className={`grid ${isEmployee ? "grid-cols-1" : "grid-cols-2"} gap-2.5`}>
+                {!isEmployee && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      سعر التكلفة (الجملة) *
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      required
+                      value={addCost}
+                      onChange={(e) => setAddCost(e.target.value === "" ? "" : Number(e.target.value))}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2 text-xs font-mono font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg outline-none focus:border-[#c5834e] text-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -1124,8 +1163,8 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 />
               </div>
 
-              {/* Real-time Profit Preview */}
-              {Number(addPrice) > 0 && (
+              {/* Real-time Profit Preview (Owner Only) */}
+              {!isEmployee && Number(addPrice) > 0 && (
                 <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 rounded-xl p-2.5 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between">
                   <span>هامش الربح المتوقع للقطعة:</span>
                   <span className="font-bold font-mono">
@@ -1208,25 +1247,27 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  سعر التكلفة (الجملة)
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.05"
-                    value={quickCostVal}
-                    onChange={(e) => setQuickCostVal(e.target.value === "" ? "" : Number(e.target.value))}
-                    className="w-full pl-10 pr-3 py-2 text-sm font-mono font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg outline-none focus:border-[#c5834e] text-slate-900 dark:text-white"
-                  />
-                  <span className="absolute left-3 top-2.5 text-xs text-slate-400 font-bold">د.ل</span>
+              {!isEmployee && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    سعر التكلفة (الجملة)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.05"
+                      value={quickCostVal}
+                      onChange={(e) => setQuickCostVal(e.target.value === "" ? "" : Number(e.target.value))}
+                      className="w-full pl-10 pr-3 py-2 text-sm font-mono font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg outline-none focus:border-[#c5834e] text-slate-900 dark:text-white"
+                    />
+                    <span className="absolute left-3 top-2.5 text-xs text-slate-400 font-bold">د.ل</span>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {/* Profit Preview */}
-              {Number(quickPriceVal) > 0 && (
+              {/* Profit Preview (Owner Only) */}
+              {!isEmployee && Number(quickPriceVal) > 0 && (
                 <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 rounded-xl p-2.5 text-xs flex items-center justify-between">
                   <span className="text-emerald-800 dark:text-emerald-300 font-medium">هامش الربح المتوقع:</span>
                   <span className="font-bold font-mono text-emerald-700 dark:text-emerald-400">
@@ -1405,21 +1446,23 @@ export const InventoryManager: React.FC<InventoryManagerProps> = ({
               </div>
 
               {/* Price & Cost */}
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    سعر التكلفة (الجملة) *
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    required
-                    value={editCost}
-                    onChange={(e) => setEditCost(e.target.value === "" ? "" : Number(e.target.value))}
-                    className="w-full px-3 py-2 text-xs font-mono font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg outline-none focus:border-[#c5834e] text-slate-900 dark:text-white"
-                  />
-                </div>
+              <div className={`grid ${isEmployee ? "grid-cols-1" : "grid-cols-2"} gap-2.5`}>
+                {!isEmployee && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      سعر التكلفة (الجملة) *
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      required
+                      value={editCost}
+                      onChange={(e) => setEditCost(e.target.value === "" ? "" : Number(e.target.value))}
+                      className="w-full px-3 py-2 text-xs font-mono font-bold bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg outline-none focus:border-[#c5834e] text-slate-900 dark:text-white"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">

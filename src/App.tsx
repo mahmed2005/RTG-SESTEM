@@ -4,6 +4,12 @@ import {
   ProductsMap,
   Order,
   Debt,
+  Expense,
+  ExpenseCategory,
+  DailyClosing,
+  OutboxOperation,
+  OutboxOperationType,
+  CloudHealthState,
   ToastMessage,
   ActiveTab,
   StoreSubscriber,
@@ -26,6 +32,8 @@ import {
 } from "./data/initialStores";
 import {
   syncStoreFromCloud,
+  cloudCheckHealth,
+  cloudGetDailyClosings,
   cloudAddOrder,
   cloudUpdateOrderStatus,
   cloudRefundOrder,
@@ -35,12 +43,30 @@ import {
   cloudUpdateProductPrice,
   cloudSaveDebt,
   cloudDeleteDebt,
+  cloudAddExpense,
+  cloudUpdateExpense,
+  cloudCloseDay,
+  cloudReopenDay,
   cloudSaveSubscriber,
   cloudDeleteSubscriber,
   normalizeScriptUrl,
   cloudGetSubscribers,
   cloudGetMasterConfig,
+  VerifiedCloudResult,
 } from "./services/cloudService";
+import {
+  applyExpenseUpdate,
+  extractDateYMD,
+  getLocalDateYMD,
+  isUserBusinessDayClosed,
+} from "./services/financialHelper";
+import {
+  generateTransactionId,
+  loadOutboxQueue,
+  saveOutboxQueue,
+  enqueueOutboxOperation,
+  removeOutboxOperation,
+} from "./services/syncQueueService";
 import { soundFx } from "./services/soundEffects";
 import { motion, AnimatePresence } from "motion/react";
 import { RtgLogo } from "./components/RtgLogo";
@@ -53,6 +79,7 @@ import { PosCashier } from "./components/PosCashier";
 import { OrdersList } from "./components/OrdersList";
 import { InventoryManager } from "./components/InventoryManager";
 import { DashboardReports } from "./components/DashboardReports";
+import { DailyClosingReports } from "./components/DailyClosingReports";
 import { DebtsTracker } from "./components/DebtsTracker";
 import { UsersManagement } from "./components/UsersManagement";
 import { PrintModal } from "./components/PrintModal";
@@ -66,6 +93,9 @@ const STORAGE_KEYS = {
   PRODUCTS: "rtg_offline_products_v2",
   ORDERS: "rtg_offline_orders_v2",
   DEBTS: "rtg_offline_debts_v2",
+  EXPENSES: "rtg_offline_expenses_v1",
+  CLOSINGS: "rtg_daily_closings_v1",
+  STORE_CACHE_PREFIX: "rtg_store_cache_",
   LICENSE_KEY: "rtg_license_key",
   SCRIPT_URL: "rtg_script_url",
   SHOP_NAME: "rtg_shop_name",
@@ -73,6 +103,13 @@ const STORAGE_KEYS = {
   USERS: "rtg_store_users",
   SESSION: "rtg_user_session",
 };
+
+function getClosingMergeKey(c: DailyClosing): string {
+  if (c.id && c.id.trim()) return c.id.trim();
+  const role = c.closedByRole || "admin";
+  const acc = (c.closedByAccount || c.closedByName || role).trim().toLowerCase();
+  return `CLOSE-${c.date}__${role}__${acc}`;
+}
 
 export default function App() {
   // App view state
@@ -189,6 +226,17 @@ export default function App() {
     setCurrentUser(adminSession);
     setActiveTab("pos");
 
+    setStoreKey(sub.storeCode);
+    setOutboxQueue(loadOutboxQueue(sub.storeCode));
+    try {
+      const cachedRaw = localStorage.getItem(STORAGE_KEYS.STORE_CACHE_PREFIX + sub.storeCode);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        if (Array.isArray(cached.expenses)) setExpenses(cached.expenses);
+        if (Array.isArray(cached.dailyClosings)) setDailyClosings(cached.dailyClosings);
+      }
+    } catch {}
+
     setApiUrl(finalUrl);
     setShopName(sub.storeName);
     setIsDemoMode(false);
@@ -199,11 +247,13 @@ export default function App() {
     if (finalUrl) {
       setIsSyncing(true);
       try {
-        const cloudData = await syncStoreFromCloud(finalUrl);
+        const cloudData = await syncStoreFromCloud(finalUrl, adminSession);
         if (cloudData && cloudData.success) {
           if (cloudData.products) setProducts(cloudData.products);
           if (cloudData.orders) setOrders(cloudData.orders);
           if (cloudData.debts) setDebts(cloudData.debts);
+          if (cloudData.expenses) setExpenses(cloudData.expenses);
+          if (cloudData.dailyClosings) setDailyClosings(cloudData.dailyClosings);
           if (cloudData.users && Array.isArray(cloudData.users)) {
             setUsers(cloudData.users);
           }
@@ -270,6 +320,53 @@ export default function App() {
     return [];
   });
 
+  const [expenses, setExpenses] = useState<Expense[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.EXPENSES);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
+    return [];
+  });
+
+  const [dailyClosings, setDailyClosings] = useState<DailyClosing[]>(() => {
+    const saved = localStorage.getItem(STORAGE_KEYS.CLOSINGS);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
+    return [];
+  });
+
+  const [storeKey, setStoreKey] = useState<string>(() => {
+    return localStorage.getItem(STORAGE_KEYS.LICENSE_KEY) || "default";
+  });
+
+  const [outboxQueue, setOutboxQueue] = useState<OutboxOperation[]>(() =>
+    loadOutboxQueue(localStorage.getItem(STORAGE_KEYS.LICENSE_KEY) || "default")
+  );
+  const outboxQueueRef = useRef<OutboxOperation[]>(outboxQueue);
+  useEffect(() => {
+    outboxQueueRef.current = outboxQueue;
+    saveOutboxQueue(storeKey, outboxQueue);
+  }, [outboxQueue, storeKey]);
+
+  const [cloudHealth, setCloudHealth] = useState<CloudHealthState>(() => ({
+    status:
+      typeof navigator !== "undefined" && !navigator.onLine
+        ? "offline"
+        : loadOutboxQueue(localStorage.getItem(STORAGE_KEYS.LICENSE_KEY) || "default").length > 0
+        ? "pending"
+        : "online",
+    browserOnline: typeof navigator !== "undefined" ? navigator.onLine : true,
+    cloudReachable: typeof navigator !== "undefined" ? navigator.onLine : true,
+    pendingCount: loadOutboxQueue(localStorage.getItem(STORAGE_KEYS.LICENSE_KEY) || "default").length,
+  }));
+
   // Store Users & Session State for RBAC
   const [users, setUsers] = useState<StoreUser[]>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.USERS);
@@ -292,6 +389,11 @@ export default function App() {
     }
     return null;
   });
+  const currentUserRef = useRef<UserSession | null>(currentUser);
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+  const [isRefreshingClosings, setIsRefreshingClosings] = useState<boolean>(false);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -330,6 +432,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.DEBTS, JSON.stringify(debts));
   }, [debts]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.EXPENSES, JSON.stringify(expenses));
+  }, [expenses]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.CLOSINGS, JSON.stringify(dailyClosings));
+  }, [dailyClosings]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
@@ -474,12 +584,14 @@ export default function App() {
           loginAt: new Date().toISOString(),
         };
     setCurrentUser(activeSession);
+    currentUserRef.current = activeSession;
     try {
       localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(activeSession));
     } catch {}
 
     // Determine initial active tab based on user's permissions
     if (activeSession.role === "employee") {
+      setUsers([]);
       const perms = activeSession.permissions;
       if (perms.includes("pos")) {
         setActiveTab("pos");
@@ -494,6 +606,25 @@ export default function App() {
       }
     } else {
       setActiveTab("pos");
+    }
+
+    setStoreKey(licenseKey);
+    const loadedOutbox = loadOutboxQueue(licenseKey);
+    setOutboxQueue(loadedOutbox);
+    if (activeSession.role === "admin") {
+      try {
+        const cachedRaw = localStorage.getItem(STORAGE_KEYS.STORE_CACHE_PREFIX + licenseKey);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (Array.isArray(cached.expenses)) setExpenses(cached.expenses);
+          if (Array.isArray(cached.dailyClosings)) setDailyClosings(cached.dailyClosings);
+          if (Array.isArray(cached.orders)) setOrders(cached.orders);
+        }
+      } catch {}
+    } else {
+      setExpenses([]);
+      setDailyClosings([]);
+      setOrders([]);
     }
 
     setApiUrl(finalApiUrl);
@@ -513,11 +644,63 @@ export default function App() {
       setIsSyncing(true);
       showToast("جاري جلب بيانات المتجر من الخادم السحابي...", "info", 3500);
       try {
-        const cloudData = await syncStoreFromCloud(finalApiUrl);
+        const cloudData = await syncStoreFromCloud(finalApiUrl, activeSession);
         if (cloudData && cloudData.success) {
           if (cloudData.products) setProducts(cloudData.products);
-          if (cloudData.orders) setOrders(cloudData.orders);
+          if (cloudData.orders) {
+            setOrders((prev) => {
+              const pendingOrderIds = new Set(
+                loadedOutbox
+                  .filter((o) => o.type === "addOrder")
+                  .map((o) => o.payload?.id)
+              );
+              const unsyncedLocals = prev.filter((o) => pendingOrderIds.has(o.id));
+              const cloudIds = new Set(cloudData.orders!.map((o) => o.id));
+              const missing = unsyncedLocals.filter((o) => !cloudIds.has(o.id));
+              return [...missing, ...cloudData.orders!];
+            });
+          }
           if (cloudData.debts) setDebts(cloudData.debts);
+          if (cloudData.expenses) {
+            setExpenses((prev) => {
+              const pendingExpIds = new Set(
+                loadedOutbox
+                  .filter((o) => o.type === "addExpense" || o.type === "updateExpense")
+                  .map((o) => o.payload?.id)
+              );
+              const cloudIds = new Set(cloudData.expenses!.map((e) => e.id));
+              const merged = cloudData.expenses!.map((ce) => {
+                const localPending = pendingExpIds.has(ce.id) ? prev.find((p) => p.id === ce.id) : null;
+                return localPending || ce;
+              });
+              const missingLocals = prev.filter((p) => pendingExpIds.has(p.id) && !cloudIds.has(p.id));
+              return [...missingLocals, ...merged];
+            });
+          }
+          if (cloudData.dailyClosings) {
+            setDailyClosings((prev) => {
+              const pendingKeys = new Set(
+                loadedOutbox
+                  .filter((o) => o.type === "closeDay" || o.type === "reopenDay")
+                  .map((o) => o.payload?.closingId || o.payload?.id || o.payload?.date)
+                  .filter(Boolean)
+              );
+              const cloudKeys = new Set(cloudData.dailyClosings!.map((c) => getClosingMergeKey(c)));
+              const merged = cloudData.dailyClosings!.map((cc) => {
+                const cKey = getClosingMergeKey(cc);
+                const localPending =
+                  pendingKeys.has(cKey) || pendingKeys.has(cc.date)
+                    ? prev.find((p) => getClosingMergeKey(p) === cKey)
+                    : null;
+                return localPending || cc;
+              });
+              const missingLocals = prev.filter((p) => {
+                const pKey = getClosingMergeKey(p);
+                return (pendingKeys.has(pKey) || pendingKeys.has(p.date)) && !cloudKeys.has(pKey);
+              });
+              return [...missingLocals, ...merged];
+            });
+          }
           if (cloudData.users && Array.isArray(cloudData.users)) {
             setUsers(cloudData.users);
           }
@@ -543,15 +726,28 @@ export default function App() {
     }
 
     if (!apiUrl) {
-      showToast("يرجى ربط رابط خادم المتجر لتفعيل المزامنة مع جوجل شيت", "info");
+      showToast("يرجى ربط رابط خادم المتجر لتفعيل المزامنة السحابية", "info");
+      return;
+    }
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setCloudHealth((prev) => ({
+        ...prev,
+        status: "offline",
+        browserOnline: false,
+        cloudReachable: false,
+      }));
+      showToast("أنت غير متصل بالإنترنت، يرجى التحقق من الاتصال قبل تنفيذ هذه العملية", "error", 4500);
       return;
     }
 
     setIsSyncing(true);
-    showToast("جاري المزامنة مع جدول جوجل شيت...", "info", 5000);
+    setCloudHealth((prev) => ({ ...prev, status: "syncing" }));
+    showToast("جاري المزامنة والتحقق مع الخادم السحابي...", "info", 4000);
 
     try {
-      const cloudData = await syncStoreFromCloud(apiUrl);
+      await flushOutboxQueue();
+      const cloudData = await syncStoreFromCloud(apiUrl, currentUserRef.current);
       if (cloudData && cloudData.success) {
         const pCount = cloudData.products ? Object.keys(cloudData.products).length : 0;
         const oCount = cloudData.orders ? cloudData.orders.length : 0;
@@ -560,9 +756,19 @@ export default function App() {
         if (cloudData.products) setProducts(cloudData.products);
         if (cloudData.orders) setOrders(cloudData.orders);
         if (cloudData.debts) setDebts(cloudData.debts);
+        if (cloudData.expenses) setExpenses(cloudData.expenses);
+        if (cloudData.dailyClosings) setDailyClosings(cloudData.dailyClosings);
         if (cloudData.users && Array.isArray(cloudData.users)) {
           setUsers(cloudData.users);
         }
+
+        setCloudHealth({
+          status: outboxQueueRef.current.length > 0 ? "pending" : "online",
+          browserOnline: true,
+          cloudReachable: true,
+          lastVerifiedAt: new Date().toLocaleTimeString("ar-LY"),
+          pendingCount: outboxQueueRef.current.length,
+        });
 
         showToast(
           `✓ اكتملت المزامنة بنجاح! (${pCount} منتج، ${oCount} فاتورة، ${dCount} دين)`,
@@ -570,18 +776,42 @@ export default function App() {
           4000
         );
       } else {
-        showToast("تعذر جلب البيانات، تأكد من صحة الرابط ونشره بصلاحية Anyone", "error", 5000);
+        setCloudHealth((prev) => ({
+          ...prev,
+          status: outboxQueueRef.current.length > 0 ? "pending" : "offline",
+          cloudReachable: false,
+        }));
+        showToast("تعذر جلب البيانات، يرجى التحقق من الاتصال ورابط المتجر", "error", 5000);
       }
     } catch (e) {
       console.error("Manual sync error:", e);
+      setCloudHealth((prev) => ({
+        ...prev,
+        status: outboxQueueRef.current.length > 0 ? "pending" : "offline",
+        cloudReachable: false,
+      }));
       showToast("فشل الاتصال بالخادم السحابي", "error");
     } finally {
       setIsSyncing(false);
     }
   };
 
-  // Logout
+  // Normal Logout (keeps day open and preserves local ongoing day state for returning later)
   const handleConfirmLogout = () => {
+    const activeLicense = localStorage.getItem(STORAGE_KEYS.LICENSE_KEY);
+    if (activeLicense && !isDemoMode) {
+      try {
+        localStorage.setItem(
+          STORAGE_KEYS.STORE_CACHE_PREFIX + activeLicense,
+          JSON.stringify({
+            orders,
+            expenses,
+            dailyClosings,
+          })
+        );
+      } catch {}
+    }
+
     localStorage.removeItem(STORAGE_KEYS.LICENSE_KEY);
     localStorage.removeItem(STORAGE_KEYS.SCRIPT_URL);
     localStorage.removeItem(STORAGE_KEYS.SHOP_NAME);
@@ -595,8 +825,10 @@ export default function App() {
     setProducts({});
     setOrders([]);
     setDebts([]);
+    setExpenses([]);
+    setDailyClosings([]);
     setScreen("landing");
-    showToast("تم تسجيل الخروج بنجاح", "info");
+    showToast("تم تسجيل الخروج العادي بنجاح — ما زال اليوم مفتوحاً لاستكمال العمل لاحقاً", "info");
   };
 
   // Helper to extract items to restore from an order
@@ -661,16 +893,137 @@ export default function App() {
   // High-frequency Real-time Synchronization Loop
   const isSyncingRef = useRef(false);
   const syncTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isFlushingOutboxRef = useRef(false);
+
+  const executeOutboxOperation = useCallback(
+    async (url: string, op: OutboxOperation): Promise<VerifiedCloudResult> => {
+      switch (op.type) {
+        case "addOrder":
+          return cloudAddOrder(url, op.payload as Order, {
+            recalculateProfit: currentUserRef.current?.role === "employee",
+            role: currentUserRef.current?.role,
+          });
+        case "updateStatus":
+          return cloudUpdateOrderStatus(url, op.payload.invoiceId, op.payload.status, op.transactionId);
+        case "refundOrder":
+          return cloudRefundOrder(
+            url,
+            op.payload.invoiceId,
+            op.payload.items,
+            op.payload.note,
+            op.transactionId
+          );
+        case "saveProduct":
+          return cloudSaveProduct(
+            url,
+            op.payload.barcode,
+            op.payload.product,
+            op.payload.oldBarcode,
+            op.transactionId
+          );
+        case "restockProduct":
+          return cloudRestockProduct(url, op.payload.barcode, op.payload.addedQty, op.transactionId);
+        case "deleteProduct":
+          return cloudDeleteProduct(url, op.payload.barcode, op.transactionId);
+        case "saveDebt":
+          return cloudSaveDebt(url, op.payload as Debt, op.transactionId);
+        case "deleteDebt":
+          return cloudDeleteDebt(url, op.payload.id, op.transactionId);
+        case "addExpense":
+          return cloudAddExpense(url, op.payload as Expense);
+        case "updateExpense":
+          return cloudUpdateExpense(url, op.payload as Expense, op.transactionId);
+        case "closeDay":
+          return cloudCloseDay(url, op.payload as DailyClosing);
+        case "reopenDay":
+          return cloudReopenDay(url, op.payload as any);
+        default:
+          return { ok: false, verified: false, message: "نوع عملية غير معروف" };
+      }
+    },
+    []
+  );
+
+  const flushOutboxQueue = useCallback(async () => {
+    if (!apiUrl || isDemoMode || isFlushingOutboxRef.current) return;
+    if (typeof navigator !== "undefined" && !navigator.onLine) return;
+
+    const currentQueue = outboxQueueRef.current;
+    if (!currentQueue || currentQueue.length === 0) return;
+
+    isFlushingOutboxRef.current = true;
+    setCloudHealth((prev) => ({
+      ...prev,
+      status: "syncing",
+      pendingCount: currentQueue.length,
+    }));
+
+    let syncedAny = false;
+    let remaining = [...currentQueue];
+
+    try {
+      for (const op of currentQueue) {
+        if (typeof navigator !== "undefined" && !navigator.onLine) break;
+        const res = await executeOutboxOperation(apiUrl, op);
+        if (res.ok) {
+          syncedAny = true;
+          remaining = removeOutboxOperation(remaining, op.transactionId);
+          setOutboxQueue(remaining);
+        } else {
+          remaining = remaining.map((item) =>
+            item.transactionId === op.transactionId
+              ? { ...item, attempts: item.attempts + 1, lastError: res.message || "فشل الإرسال" }
+              : item
+          );
+          setOutboxQueue(remaining);
+          if (res.offline) break;
+        }
+      }
+
+      if (syncedAny && remaining.length === 0) {
+        showToast("✓ تمت مزامنة جميع العمليات المؤقتة مع السحابة بنجاح", "success", 3500);
+      }
+
+      setCloudHealth({
+        status:
+          typeof navigator !== "undefined" && !navigator.onLine
+            ? "offline"
+            : remaining.length > 0
+            ? "pending"
+            : "online",
+        browserOnline: typeof navigator !== "undefined" ? navigator.onLine : true,
+        cloudReachable: remaining.length === 0,
+        lastVerifiedAt: syncedAny ? new Date().toLocaleTimeString("ar-LY") : undefined,
+        pendingCount: remaining.length,
+      });
+    } finally {
+      isFlushingOutboxRef.current = false;
+    }
+  }, [apiUrl, isDemoMode, executeOutboxOperation, showToast]);
 
   const performInstantSync = useCallback(
     async (isSilent = true) => {
       if (!apiUrl || isDemoMode || screen !== "app" || isSyncingRef.current) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+
       isSyncingRef.current = true;
       if (!isSilent) setIsSyncing(true);
 
       try {
-        const cloudData = await syncStoreFromCloud(apiUrl);
+        if (outboxQueueRef.current.length > 0) {
+          await flushOutboxQueue();
+        }
+        const cloudData = await syncStoreFromCloud(apiUrl, currentUserRef.current);
         if (cloudData && cloudData.success) {
+          setCloudHealth((prev) => ({
+            ...prev,
+            status: outboxQueueRef.current.length > 0 ? "pending" : "online",
+            browserOnline: true,
+            cloudReachable: true,
+            lastVerifiedAt: new Date().toLocaleTimeString("ar-LY"),
+            pendingCount: outboxQueueRef.current.length,
+          }));
+
           if (cloudData.products && Object.keys(cloudData.products).length > 0) {
             setProducts((prev) => {
               const prevStr = JSON.stringify(prev);
@@ -687,7 +1040,6 @@ export default function App() {
                   return {
                     ...existing,
                     ...cloudOrder,
-                    // Preserve cashierName if cloud returned empty or whitespace
                     cashierName:
                       cloudOrder.cashierName && cloudOrder.cashierName.trim()
                         ? cloudOrder.cashierName.trim()
@@ -697,21 +1049,57 @@ export default function App() {
                 return cloudOrder;
               });
 
-              // Keep any local orders just created that haven't synced to cloud yet
               const cloudIds = new Set((cloudData.orders as Order[]).map((o: Order) => o.id));
               const missingLocals = prev.filter((o) => !cloudIds.has(o.id));
-
               const combined = [...missingLocals, ...merged];
-              const prevStr = JSON.stringify(prev);
-              const nextStr = JSON.stringify(combined);
-              return prevStr !== nextStr ? combined : prev;
+              return JSON.stringify(prev) !== JSON.stringify(combined) ? combined : prev;
             });
           }
           if (cloudData.debts) {
-            setDebts((prev) => {
-              const prevStr = JSON.stringify(prev);
-              const nextStr = JSON.stringify(cloudData.debts);
-              return prevStr !== nextStr ? cloudData.debts! : prev;
+            setDebts((prev) =>
+              JSON.stringify(prev) !== JSON.stringify(cloudData.debts) ? cloudData.debts! : prev
+            );
+          }
+          if (cloudData.expenses) {
+            setExpenses((prev) => {
+              const pendingExpIds = new Set(
+                outboxQueueRef.current
+                  .filter((o) => o.type === "addExpense" || o.type === "updateExpense")
+                  .map((o) => o.payload?.id)
+              );
+              const cloudIds = new Set(cloudData.expenses!.map((e) => e.id));
+              const merged = cloudData.expenses!.map((ce) => {
+                const localPending = pendingExpIds.has(ce.id) ? prev.find((p) => p.id === ce.id) : null;
+                return localPending || ce;
+              });
+              const missingLocals = prev.filter((p) => pendingExpIds.has(p.id) && !cloudIds.has(p.id));
+              const combined = [...missingLocals, ...merged];
+              return JSON.stringify(prev) !== JSON.stringify(combined) ? combined : prev;
+            });
+          }
+          if (cloudData.dailyClosings) {
+            setDailyClosings((prev) => {
+              const pendingKeys = new Set(
+                outboxQueueRef.current
+                  .filter((o) => o.type === "closeDay" || o.type === "reopenDay")
+                  .map((o) => o.payload?.closingId || o.payload?.id || o.payload?.date)
+                  .filter(Boolean)
+              );
+              const cloudKeys = new Set(cloudData.dailyClosings!.map((c) => getClosingMergeKey(c)));
+              const merged = cloudData.dailyClosings!.map((cc) => {
+                const cKey = getClosingMergeKey(cc);
+                const localPending =
+                  pendingKeys.has(cKey) || pendingKeys.has(cc.date)
+                    ? prev.find((p) => getClosingMergeKey(p) === cKey)
+                    : null;
+                return localPending || cc;
+              });
+              const missingLocals = prev.filter((p) => {
+                const pKey = getClosingMergeKey(p);
+                return (pendingKeys.has(pKey) || pendingKeys.has(p.date)) && !cloudKeys.has(pKey);
+              });
+              const combined = [...missingLocals, ...merged];
+              return JSON.stringify(prev) !== JSON.stringify(combined) ? combined : prev;
             });
           }
         }
@@ -722,7 +1110,7 @@ export default function App() {
         if (!isSilent) setIsSyncing(false);
       }
     },
-    [apiUrl, isDemoMode, screen]
+    [apiUrl, isDemoMode, screen, flushOutboxQueue]
   );
 
   const triggerInstantCloudSync = useCallback(
@@ -735,9 +1123,63 @@ export default function App() {
     [performInstantSync]
   );
 
-  // Auto poll continuously every 3 seconds, plus on focus/visibility
+  // Real browser + active ping connectivity monitor & auto-sync
+  useEffect(() => {
+    const handleOffline = () => {
+      setCloudHealth((prev) => ({
+        ...prev,
+        status: "offline",
+        browserOnline: false,
+        cloudReachable: false,
+        pendingCount: outboxQueueRef.current.length,
+      }));
+    };
+
+    const handleOnline = async () => {
+      setCloudHealth((prev) => ({
+        ...prev,
+        browserOnline: true,
+        status: outboxQueueRef.current.length > 0 ? "syncing" : "online",
+      }));
+      if (apiUrl && !isDemoMode && screen === "app") {
+        await flushOutboxQueue();
+        performInstantSync(true);
+      }
+    };
+
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [apiUrl, isDemoMode, screen, flushOutboxQueue, performInstantSync]);
+
+  // Periodic health ping every 20s + auto poll every 3s
   useEffect(() => {
     if (!apiUrl || isDemoMode || screen !== "app") return;
+
+    const healthInterval = setInterval(async () => {
+      const probe = await cloudCheckHealth(apiUrl);
+      setCloudHealth((prev) => ({
+        ...prev,
+        browserOnline: probe.browserOnline,
+        cloudReachable: probe.cloudReachable,
+        pendingCount: outboxQueueRef.current.length,
+        status: !probe.browserOnline
+          ? "offline"
+          : !probe.cloudReachable
+          ? outboxQueueRef.current.length > 0
+            ? "pending"
+            : "offline"
+          : outboxQueueRef.current.length > 0
+          ? "syncing"
+          : "online",
+      }));
+      if (probe.cloudReachable && outboxQueueRef.current.length > 0) {
+        flushOutboxQueue();
+      }
+    }, 20000);
 
     const interval = setInterval(() => {
       performInstantSync(true);
@@ -751,44 +1193,168 @@ export default function App() {
     document.addEventListener("visibilitychange", handleFocus);
 
     return () => {
+      clearInterval(healthInterval);
       clearInterval(interval);
       window.removeEventListener("focus", handleFocus);
       document.removeEventListener("visibilitychange", handleFocus);
     };
-  }, [apiUrl, isDemoMode, screen, performInstantSync]);
+  }, [apiUrl, isDemoMode, screen, performInstantSync, flushOutboxQueue]);
 
   // Fast sync on tab change
   useEffect(() => {
     triggerInstantCloudSync(100);
   }, [activeTab, triggerInstantCloudSync]);
 
+  /**
+   * Reliable mutation dispatcher:
+   * - Checks online & verified delivery before claiming cloud save.
+   * - Enqueues in local Outbox Queue with unique transactionId on offline/network drop & alerts clearly.
+   */
+  const dispatchCloudMutation = useCallback(
+    async (
+      type: OutboxOperationType,
+      label: string,
+      transactionId: string,
+      payload: Record<string, any>,
+      sender: () => Promise<VerifiedCloudResult>
+    ): Promise<{ synced: boolean; queued: boolean }> => {
+      if (!apiUrl || isDemoMode) {
+        return { synced: true, queued: false };
+      }
+
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const nextQueue = enqueueOutboxOperation(outboxQueueRef.current, {
+          transactionId,
+          type,
+          label,
+          payload,
+        });
+        setOutboxQueue(nextQueue);
+        setCloudHealth({
+          status: "offline",
+          browserOnline: false,
+          cloudReachable: false,
+          pendingCount: nextQueue.length,
+        });
+        showToast(
+          "أنت غير متصل بالإنترنت، يرجى التحقق من الاتصال قبل تنفيذ هذه العملية — تم الحفظ مؤقتاً بأمان",
+          "error",
+          5500
+        );
+        return { synced: false, queued: true };
+      }
+
+      const res = await sender();
+      if (res.ok) {
+        const nextQueue = removeOutboxOperation(outboxQueueRef.current, transactionId);
+        if (nextQueue.length !== outboxQueueRef.current.length) {
+          setOutboxQueue(nextQueue);
+        }
+        setCloudHealth({
+          status: nextQueue.length > 0 ? "pending" : "online",
+          browserOnline: true,
+          cloudReachable: true,
+          lastVerifiedAt: new Date().toLocaleTimeString("ar-LY"),
+          pendingCount: nextQueue.length,
+        });
+        triggerInstantCloudSync(500);
+        return { synced: true, queued: false };
+      }
+
+      const nextQueue = enqueueOutboxOperation(outboxQueueRef.current, {
+        transactionId,
+        type,
+        label,
+        payload,
+      });
+      setOutboxQueue(nextQueue);
+      setCloudHealth({
+        status: res.offline ? "offline" : "pending",
+        browserOnline: typeof navigator !== "undefined" ? navigator.onLine : true,
+        cloudReachable: false,
+        pendingCount: nextQueue.length,
+        lastError: res.message,
+      });
+      showToast(
+        res.offline
+          ? "أنت غير متصل بالإنترنت، يرجى التحقق من الاتصال قبل تنفيذ هذه العملية — تم الحفظ مؤقتاً بأمان"
+          : `تعذر التأكد من الحفظ السحابي (${res.message || "خطأ اتصال"}) — تم الحفظ مؤقتاً للمزامنة التلقائية`,
+        "error",
+        5500
+      );
+      return { synced: false, queued: true };
+    },
+    [apiUrl, isDemoMode, showToast, triggerInstantCloudSync]
+  );
+
   // Order Handlers
-  const handleOrderCreated = (newOrder: Order, updatedProducts: ProductsMap) => {
+  const handleOrderCreated = async (newOrder: Order, updatedProducts: ProductsMap) => {
+    const todayYMD = getLocalDateYMD();
+    if (isUserBusinessDayClosed(dailyClosings, todayYMD, currentUser)) {
+      showToast("تم إغلاق يوم العمل لحسابك بالفعل! لا يمكن إصدار فواتير جديدة قبل فتح اليوم من المالك", "error");
+      return;
+    }
+
     setProducts(updatedProducts);
     setOrders((prev) => [newOrder, ...prev]);
 
-    // Send real-time addition to Google Sheet
-    if (apiUrl && !isDemoMode) {
-      cloudAddOrder(apiUrl, newOrder).catch(() => {});
-      triggerInstantCloudSync(500);
+    const txnId = newOrder.transactionId || generateTransactionId("ORD");
+    const result = await dispatchCloudMutation(
+      "addOrder",
+      `فاتورة #${newOrder.id}`,
+      txnId,
+      { ...newOrder, transactionId: txnId },
+      () =>
+        cloudAddOrder(
+          apiUrl,
+          { ...newOrder, transactionId: txnId },
+          {
+            recalculateProfit: currentUser?.role === "employee",
+            role: currentUser?.role,
+          }
+        )
+    );
+
+    if (result.synced) {
+      showToast(`✓ تم تأكيد وحفظ الفاتورة #${newOrder.id} بنجاح`, "success");
     }
   };
 
-  const handleUpdateOrderStatus = (orderId: string, nextStatus: string) => {
+  const handleUpdateOrderStatus = async (orderId: string, nextStatus: string) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    const orderYMD = targetOrder ? extractDateYMD(targetOrder.date) : null;
+    if (orderYMD && isUserBusinessDayClosed(dailyClosings, orderYMD, currentUser) && currentUser?.role !== "admin") {
+      showToast("يوم عملك مغلق! تعديل الفواتير بعد الإغلاق يتطلب صلاحية مالك المتجر فقط", "error");
+      return;
+    }
+
     setOrders((prev) =>
       prev.map((o) => (o.id === orderId ? { ...o, status: nextStatus } : o))
     );
-    showToast(`✓ تم تحديث حالة الفاتورة #${orderId} إلى (${nextStatus})`, "success");
 
-    if (apiUrl && !isDemoMode) {
-      cloudUpdateOrderStatus(apiUrl, orderId, nextStatus).catch(() => {});
-      triggerInstantCloudSync(400);
+    const txnId = generateTransactionId("STS");
+    const result = await dispatchCloudMutation(
+      "updateStatus",
+      `تحديث فاتورة #${orderId}`,
+      txnId,
+      { invoiceId: orderId, status: nextStatus },
+      () => cloudUpdateOrderStatus(apiUrl, orderId, nextStatus, txnId)
+    );
+    if (result.synced) {
+      showToast(`✓ تم تحديث حالة الفاتورة #${orderId} إلى (${nextStatus})`, "success");
     }
   };
 
-  const handleConfirmReturn = (invoiceId: string, returnNote: string) => {
+  const handleConfirmReturn = async (invoiceId: string, returnNote: string) => {
     const targetOrder = orders.find((o) => o.id === invoiceId);
     if (!targetOrder) return;
+
+    const orderYMD = extractDateYMD(targetOrder.date);
+    if (orderYMD && isUserBusinessDayClosed(dailyClosings, orderYMD, currentUser) && currentUser?.role !== "admin") {
+      showToast("يوم عملك مغلق! تنفيذ مرتجع بعد الإغلاق يتطلب صلاحية مالك المتجر فقط", "error");
+      setReturnInvoiceId(null);
+      return;
+    }
 
     if (targetOrder.status === "مرتجع" || targetOrder.status === "راجع") {
       showToast("هذه الفاتورة تم إرجاعها بالفعل سابقاً", "info");
@@ -796,7 +1362,6 @@ export default function App() {
       return;
     }
 
-    // 1. Extract items to restore from this order and aggregate quantities
     const rawItems = extractOrderItems(targetOrder, products);
     const aggregatedMap: Record<string, { code: string; qty: number; name: string }> = {};
     rawItems.forEach((item) => {
@@ -808,7 +1373,6 @@ export default function App() {
     });
     const itemsToRestore = Object.values(aggregatedMap);
 
-    // 2. Replenish inventory stock immediately (EXACTLY ONCE)
     setProducts((prev) => {
       const next: ProductsMap = { ...prev };
       itemsToRestore.forEach((item) => {
@@ -818,7 +1382,6 @@ export default function App() {
             qty: Math.max(0, next[item.code].qty + item.qty),
           };
         } else {
-          // If not found by barcode key, match by name
           const keyByName = Object.keys(next).find(
             (k) => next[k].name.trim().toLowerCase() === item.name.trim().toLowerCase()
           );
@@ -833,7 +1396,6 @@ export default function App() {
       return next;
     });
 
-    // 3. Mark order as returned with zero profit
     setOrders((prev) =>
       prev.map((o) =>
         o.id === invoiceId
@@ -847,17 +1409,21 @@ export default function App() {
       )
     );
 
-    // 4. Send cloud updates: ONLY call cloudRefundOrder
-    // NOTE: cloudRefundOrder in Google Apps Script already restocks items.
-    // Calling cloudRestockProduct here caused items to be restocked twice!
-    if (apiUrl && !isDemoMode) {
-      cloudRefundOrder(apiUrl, invoiceId, itemsToRestore, returnNote).catch(() => {});
-      triggerInstantCloudSync(400);
-    }
-
     setReturnInvoiceId(null);
     soundFx.playReturn();
-    showToast(`✓ تم إرجاع الفاتورة #${invoiceId} واستعادة السلع للمخزن بنجاح`, "success");
+
+    const txnId = generateTransactionId("RET");
+    const result = await dispatchCloudMutation(
+      "refundOrder",
+      `مرتجع #${invoiceId}`,
+      txnId,
+      { invoiceId, items: itemsToRestore, note: returnNote },
+      () => cloudRefundOrder(apiUrl, invoiceId, itemsToRestore, returnNote, txnId)
+    );
+
+    if (result.synced) {
+      showToast(`✓ تم إرجاع الفاتورة #${invoiceId} واستعادة السلع للمخزن بنجاح`, "success");
+    }
   };
 
   // Inventory Handlers
@@ -885,10 +1451,14 @@ export default function App() {
       [codeOrBarcode]: finalProduct,
     }));
 
-    if (apiUrl && !isDemoMode) {
-      cloudSaveProduct(apiUrl, codeOrBarcode, finalProduct).catch(() => {});
-      triggerInstantCloudSync(400);
-    }
+    const txnId = generateTransactionId("PRD");
+    dispatchCloudMutation(
+      "saveProduct",
+      `حفظ منتج ${finalProduct.name}`,
+      txnId,
+      { barcode: codeOrBarcode, product: finalProduct },
+      () => cloudSaveProduct(apiUrl, codeOrBarcode, finalProduct, undefined, txnId)
+    );
   };
 
   const handleUpdateProduct = (oldCode: string, newCode: string, product: Product) => {
@@ -901,18 +1471,16 @@ export default function App() {
       return next;
     });
 
-    if (apiUrl && !isDemoMode) {
-      try {
-        // Save/update product with both old and new barcode
-        cloudSaveProduct(apiUrl, newCode, product, oldCode).catch(() => {});
-        // If barcode changed, delete old barcode row as a safety measure for backwards compatibility
-        if (oldCode && oldCode !== newCode) {
-          cloudDeleteProduct(apiUrl, oldCode).catch(() => {});
-        }
-      } catch {
-        // silently handled
-      }
-      triggerInstantCloudSync(500);
+    const txnId = generateTransactionId("PRD");
+    dispatchCloudMutation(
+      "saveProduct",
+      `تحديث منتج ${product.name}`,
+      txnId,
+      { barcode: newCode, oldBarcode: oldCode, product },
+      () => cloudSaveProduct(apiUrl, newCode, product, oldCode, txnId)
+    );
+    if (oldCode && oldCode !== newCode && apiUrl && !isDemoMode && navigator.onLine) {
+      cloudDeleteProduct(apiUrl, oldCode).catch(() => {});
     }
   };
 
@@ -923,10 +1491,14 @@ export default function App() {
       return next;
     });
 
-    if (apiUrl && !isDemoMode) {
-      cloudDeleteProduct(apiUrl, code).catch(() => {});
-      triggerInstantCloudSync(400);
-    }
+    const txnId = generateTransactionId("DELP");
+    dispatchCloudMutation(
+      "deleteProduct",
+      `حذف منتج ${code}`,
+      txnId,
+      { barcode: code },
+      () => cloudDeleteProduct(apiUrl, code, txnId)
+    );
   };
 
   const handleRestockProduct = (barcode: string, addedQty: number) => {
@@ -941,28 +1513,33 @@ export default function App() {
       };
     });
 
-    if (apiUrl && !isDemoMode) {
-      cloudRestockProduct(apiUrl, barcode, addedQty).catch(() => {});
-      triggerInstantCloudSync(400);
-    }
+    const txnId = generateTransactionId("RST");
+    dispatchCloudMutation(
+      "restockProduct",
+      `تزويد مخزون ${barcode}`,
+      txnId,
+      { barcode, addedQty },
+      () => cloudRestockProduct(apiUrl, barcode, addedQty, txnId)
+    );
   };
 
   const handleUpdatePrice = (barcode: string, newPrice: number) => {
-    setProducts((prev) => {
-      if (!prev[barcode]) return prev;
-      return {
-        ...prev,
-        [barcode]: {
-          ...prev[barcode],
-          price: newPrice,
-        },
-      };
-    });
+    const existing = products[barcode];
+    if (!existing) return;
+    const updatedProd: Product = { ...existing, price: newPrice };
+    setProducts((prev) => ({
+      ...prev,
+      [barcode]: updatedProd,
+    }));
 
-    if (apiUrl && !isDemoMode) {
-      cloudUpdateProductPrice(apiUrl, barcode, newPrice).catch(() => {});
-      triggerInstantCloudSync(400);
-    }
+    const txnId = generateTransactionId("PRC");
+    dispatchCloudMutation(
+      "saveProduct",
+      `تحديث سعر ${barcode}`,
+      txnId,
+      { barcode, product: updatedProd },
+      () => cloudUpdateProductPrice(apiUrl, barcode, newPrice)
+    );
   };
 
   // Debts Handlers
@@ -992,10 +1569,10 @@ export default function App() {
 
     setDebts((prev) => [newDebt, ...prev]);
 
-    if (apiUrl && !isDemoMode) {
-      cloudSaveDebt(apiUrl, newDebt).catch(() => {});
-      triggerInstantCloudSync(400);
-    }
+    const txnId = generateTransactionId("DBT");
+    dispatchCloudMutation("saveDebt", `تسجيل دين ${name}`, txnId, newDebt, () =>
+      cloudSaveDebt(apiUrl, newDebt, txnId)
+    );
   };
 
   const handleRecordDebtPayment = (debtId: string, amount: number) => {
@@ -1020,9 +1597,12 @@ export default function App() {
       })
     );
 
-    if (apiUrl && !isDemoMode && updatedDebt) {
-      cloudSaveDebt(apiUrl, updatedDebt).catch(() => {});
-      triggerInstantCloudSync(400);
+    if (updatedDebt) {
+      const txnId = generateTransactionId("DBTP");
+      const debtSnapshot = updatedDebt;
+      dispatchCloudMutation("saveDebt", `دفعة دين #${debtId}`, txnId, debtSnapshot, () =>
+        cloudSaveDebt(apiUrl, debtSnapshot, txnId)
+      );
     }
   };
 
@@ -1043,9 +1623,271 @@ export default function App() {
       })
     );
 
-    if (apiUrl && !isDemoMode && updatedDebt) {
-      cloudSaveDebt(apiUrl, updatedDebt).catch(() => {});
-      triggerInstantCloudSync(400);
+    if (updatedDebt) {
+      const txnId = generateTransactionId("DBTC");
+      const debtSnapshot = updatedDebt;
+      dispatchCloudMutation("saveDebt", `إغلاق دين #${debtId}`, txnId, debtSnapshot, () =>
+        cloudSaveDebt(apiUrl, debtSnapshot, txnId)
+      );
+    }
+  };
+
+  // Expenses & Daily Closing Handlers
+  const handleAddExpense = async (data: {
+    amount: number;
+    category: ExpenseCategory | string;
+    note: string;
+    date: string;
+    recordedDuringClose?: boolean;
+  }): Promise<Expense | null> => {
+    if (isUserBusinessDayClosed(dailyClosings, data.date, currentUser) && currentUser?.role !== "admin") {
+      showToast("حسابك مغلق لهذا اليوم! إضافة مصروف ليوم مغلق يتطلب صلاحية المالك", "error");
+      return null;
+    }
+
+    const txnId = generateTransactionId("EXP");
+    const newExpense: Expense = {
+      id: "EXP-" + Date.now().toString().slice(-6) + Math.random().toString(36).slice(2, 4).toUpperCase(),
+      transactionId: txnId,
+      date: data.date || getLocalDateYMD(),
+      timestamp: new Date().toLocaleString("ar-LY", { hour12: false }),
+      amount: Number(data.amount),
+      category: data.category || "أخرى",
+      note: (data.note || "").trim(),
+      recordedByName: currentUser?.userTitle || currentUser?.username || "المستخدم",
+      recordedByAccount: currentUser?.username || "store",
+      recordedByRole: currentUser?.role || "admin",
+      recordedDuringClose: Boolean(data.recordedDuringClose),
+      editHistory: [],
+    };
+
+    setExpenses((prev) => [newExpense, ...prev]);
+
+    const res = await dispatchCloudMutation(
+      "addExpense",
+      `مصروف ${newExpense.amount.toFixed(2)} د.ل`,
+      txnId,
+      newExpense,
+      () => cloudAddExpense(apiUrl, newExpense)
+    );
+
+    if (res.synced) {
+      showToast(`✓ تم حفظ المصروف (${newExpense.amount.toFixed(2)} د.ل) وتحديث التقارير`, "success");
+    }
+    return newExpense;
+  };
+
+  const handleUpdateExpense = async (
+    expenseId: string,
+    updates: {
+      amount: number;
+      category: ExpenseCategory | string;
+      note: string;
+      overrideReason?: string;
+    }
+  ) => {
+    const existing = expenses.find((e) => e.id === expenseId);
+    if (!existing) return;
+
+    const closed = isUserBusinessDayClosed(dailyClosings, existing.date, currentUser);
+    if (closed && currentUser?.role !== "admin") {
+      showToast("يوم عملك مغلق! المالك فقط يملك صلاحية تعديل مصروف يوم مغلق مع توثيق السبب", "error");
+      return;
+    }
+    if (closed && (!updates.overrideReason || !updates.overrideReason.trim())) {
+      showToast("يرجى إدخال سبب التعديل لأن اليوم مغلق", "error");
+      return;
+    }
+
+    const updatedExpense = applyExpenseUpdate(existing, {
+      amount: updates.amount,
+      category: updates.category,
+      note: updates.note,
+      editedByName: currentUser?.userTitle || currentUser?.username || "المستخدم",
+      editedByRole: currentUser?.role || "admin",
+      overrideReason: updates.overrideReason,
+    });
+
+    setExpenses((prev) => prev.map((e) => (e.id === expenseId ? updatedExpense : e)));
+
+    const txnId = generateTransactionId("EXPU");
+    const res = await dispatchCloudMutation(
+      "updateExpense",
+      `تعديل مصروف ${expenseId}`,
+      txnId,
+      updatedExpense,
+      () => cloudUpdateExpense(apiUrl, updatedExpense, txnId)
+    );
+    if (res.synced) {
+      showToast("✓ تم تحديث المصروف وحفظ سجل التعديل في التقارير", "success");
+    }
+  };
+
+  const handleCompleteDayClose = async (
+    closing: DailyClosing
+  ): Promise<{ synced: boolean; queued: boolean; offline?: boolean; message?: string }> => {
+    const closingKey = getClosingMergeKey(closing);
+
+    if (apiUrl && !isDemoMode) {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const msg =
+          "لا يوجد اتصال بالإنترنت — تعذر حفظ الإغلاق اليومي في Google Sheets. تحقق من الاتصال ثم أعد المحاولة.";
+        setCloudHealth((prev) => ({
+          ...prev,
+          status: "offline",
+          browserOnline: false,
+          cloudReachable: false,
+        }));
+        showToast(msg, "error", 5500);
+        return { synced: false, queued: false, offline: true, message: msg };
+      }
+
+      const res = await cloudCloseDay(apiUrl, closing);
+      if (!res.ok) {
+        const msg =
+          res.message ||
+          "فشل حفظ الإغلاق اليومي في Google Sheets. تأكد من تحديث كود محرك المتجر (Store Engine V3.6) وعمل New Deployment.";
+        setCloudHealth((prev) => ({
+          ...prev,
+          status: res.offline ? "offline" : "online",
+          cloudReachable: !res.offline,
+          lastError: msg,
+        }));
+        showToast(msg, "error", 6000);
+        return {
+          synced: false,
+          queued: false,
+          offline: Boolean(res.offline),
+          message: msg,
+        };
+      }
+
+      const nextQueue = removeOutboxOperation(outboxQueueRef.current, closing.transactionId);
+      if (nextQueue.length !== outboxQueueRef.current.length) {
+        setOutboxQueue(nextQueue);
+      }
+      setCloudHealth({
+        status: nextQueue.length > 0 ? "pending" : "online",
+        browserOnline: true,
+        cloudReachable: true,
+        lastVerifiedAt: new Date().toLocaleTimeString("ar-LY"),
+        pendingCount: nextQueue.length,
+      });
+    }
+
+    setDailyClosings((prev) => {
+      const rest = prev.filter((c) => getClosingMergeKey(c) !== closingKey);
+      return [closing, ...rest];
+    });
+
+    if (apiUrl && !isDemoMode) {
+      triggerInstantCloudSync(500);
+    }
+
+    showToast(
+      `✓ تم إغلاق اليوم (${closing.date}) لحساب "${closing.closedByName}" وحفظه في Google Sheets بنجاح`,
+      "success",
+      4500
+    );
+    return { synced: true, queued: false };
+  };
+
+  const handleRefreshDailyClosings = async () => {
+    if (!apiUrl || isDemoMode) {
+      showToast("التقارير محفوظة محلياً في الوضع الحالي", "info");
+      return;
+    }
+    setIsRefreshingClosings(true);
+    try {
+      const freshClosings = await cloudGetDailyClosings(apiUrl, currentUser);
+      if (freshClosings && Array.isArray(freshClosings)) {
+        setDailyClosings(freshClosings);
+        showToast(`✓ تم تحديث التقارير اليومية من Google Sheets (${freshClosings.length} تقرير)`, "success");
+      } else {
+        showToast("تعذر جلب التقارير اليومية من السحابة، يرجى التحقق من نشر Store Engine V3.6", "error");
+      }
+    } catch {
+      showToast("حدث خطأ أثناء تحديث التقارير اليومية", "error");
+    } finally {
+      setIsRefreshingClosings(false);
+    }
+  };
+
+  const handleReopenClosedDay = async (
+    date: string,
+    reason: string,
+    closingId?: string,
+    targetAccount?: string,
+    targetName?: string
+  ) => {
+    if (currentUser?.role !== "admin") {
+      showToast("عذراً، إعادة فتح اليوم المغلق متاحة لمالك المتجر فقط", "error");
+      return;
+    }
+    const cleanReason = reason.trim();
+    if (!cleanReason) {
+      showToast("يرجى كتابة سبب إعادة فتح اليوم في السجل", "error");
+      return;
+    }
+
+    const byName = currentUser?.userTitle || currentUser?.username || "المالك";
+    const byAccount = currentUser?.username || "owner";
+    const at = new Date().toLocaleString("ar-LY", { hour12: false });
+
+    const matchesClosing = (c: DailyClosing) => {
+      if (closingId && c.id === closingId) return true;
+      if (c.date !== date) return false;
+      if (targetAccount && (c.closedByAccount || "").toLowerCase() === targetAccount.toLowerCase()) {
+        return true;
+      }
+      if (targetName && (c.closedByName || "").toLowerCase() === targetName.toLowerCase()) {
+        return true;
+      }
+      return !closingId && !targetAccount && !targetName;
+    };
+
+    setDailyClosings((prev) =>
+      prev.map((c) =>
+        matchesClosing(c)
+          ? {
+              ...c,
+              status: "مفتوح",
+              overrideLogs: [
+                ...(c.overrideLogs || []),
+                {
+                  at,
+                  byName,
+                  byAccount,
+                  action: "إعادة فتح اليوم",
+                  reason: cleanReason,
+                },
+              ],
+            }
+          : c
+      )
+    );
+
+    const txnId = generateTransactionId("REOP");
+    const reopenPayload = {
+      date,
+      closingId,
+      targetAccount,
+      targetName,
+      transactionId: txnId,
+      byName,
+      byAccount,
+      reason: cleanReason,
+    };
+
+    const res = await dispatchCloudMutation(
+      "reopenDay",
+      `إعادة فتح يوم ${date}`,
+      txnId,
+      reopenPayload,
+      () => cloudReopenDay(apiUrl, reopenPayload)
+    );
+    if (res.synced) {
+      showToast(`✓ تم إعادة فتح يوم (${date}) وتوثيق السبب في السجل`, "success");
     }
   };
 
@@ -1242,6 +2084,29 @@ export default function App() {
                 </motion.button>
               )}
 
+              {isOwnerAdmin && (
+                <motion.button
+                  whileTap={{ scale: 0.98 }}
+                  onClick={() => {
+                    soundFx.playClick();
+                    setActiveTab("daily_reports");
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-bold transition-all text-right cursor-pointer ${
+                    activeTab === "daily_reports"
+                      ? "bg-[#c5834e]/15 text-[#c5834e] border-r-4 border-[#c5834e] shadow-sm font-extrabold"
+                      : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-slate-200"
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <i className="fa-solid fa-calendar-check text-sm w-4 text-center"></i>
+                    <span>التقارير اليومية</span>
+                  </div>
+                  <span className="text-[10px] bg-[#c5834e]/20 text-[#c5834e] px-2 py-0.5 rounded-full font-mono font-bold">
+                    {dailyClosings.length}
+                  </span>
+                </motion.button>
+              )}
+
               {canAccessDebts && (
                 <motion.button
                   whileTap={{ scale: 0.98 }}
@@ -1360,17 +2225,39 @@ export default function App() {
                   </span>
                 ) : (
                   <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[10px] font-bold rounded-full border border-emerald-200 dark:border-emerald-500/20 flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                      نظام نشط
-                    </span>
-                    <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/20 rounded-full text-[10px] font-bold text-blue-700 dark:text-blue-400">
-                      <span className="relative flex h-2 w-2">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
+                    <button
+                      type="button"
+                      onClick={() => handleSyncData()}
+                      className={`px-2.5 py-1 text-[10px] font-bold rounded-full border flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        cloudHealth.status === "offline"
+                          ? "bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 border-red-200 dark:border-red-500/20"
+                          : outboxQueue.length > 0 || cloudHealth.status === "pending"
+                          ? "bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-500/20"
+                          : "bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-500/20"
+                      }`}
+                      title="انقر للتحقق من الاتصال والمزامنة الفورية"
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          cloudHealth.status === "offline"
+                            ? "bg-red-500"
+                            : outboxQueue.length > 0 || cloudHealth.status === "pending"
+                            ? "bg-amber-500 animate-pulse"
+                            : "bg-emerald-500 animate-pulse"
+                        }`}
+                      ></span>
+                      <span>
+                        {cloudHealth.status === "offline"
+                          ? outboxQueue.length > 0
+                            ? `غير متصل (${outboxQueue.length} بانتظار المزامنة)`
+                            : "غير متصل بالإنترنت"
+                          : cloudHealth.status === "syncing"
+                          ? "جاري المزامنة..."
+                          : outboxQueue.length > 0
+                          ? `محفوظ مؤقتاً (${outboxQueue.length} بانتظار الإرسال)`
+                          : "متصل ومزامن"}
                       </span>
-                      <span>مزامنة لحظية مستمرة</span>
-                    </div>
+                    </button>
                   </div>
                 )}
 
@@ -1537,6 +2424,33 @@ export default function App() {
                   </motion.button>
                 )}
 
+                {isOwnerAdmin && (
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => {
+                      soundFx.playClick();
+                      setActiveTab("daily_reports");
+                    }}
+                    className={`shrink-0 whitespace-nowrap px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
+                      activeTab === "daily_reports"
+                        ? "bg-gradient-to-r from-[#c5834e] to-[#a6632f] text-white shadow-md shadow-[#c5834e]/25 scale-[1.02]"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                    }`}
+                  >
+                    <i className="fa-solid fa-calendar-check text-xs"></i>
+                    <span>التقارير اليومية</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono font-bold ${
+                        activeTab === "daily_reports"
+                          ? "bg-white/20 text-white"
+                          : "bg-[#c5834e]/15 text-[#c5834e]"
+                      }`}
+                    >
+                      {dailyClosings.length}
+                    </span>
+                  </motion.button>
+                )}
+
                 {canAccessDebts && (
                   <motion.button
                     whileTap={{ scale: 0.95 }}
@@ -1619,6 +2533,22 @@ export default function App() {
                       currentUser={currentUser}
                       orders={orders}
                       shopName={shopName}
+                      isDayClosed={isUserBusinessDayClosed(dailyClosings, getLocalDateYMD(), currentUser)}
+                      todayDateStr={getLocalDateYMD()}
+                      onOwnerReopenDay={(reason) => {
+                        const todayClosing = dailyClosings.find(
+                          (c) =>
+                            c.date === getLocalDateYMD() &&
+                            (c.closedByRole || "admin") === "admin"
+                        );
+                        return handleReopenClosedDay(
+                          getLocalDateYMD(),
+                          reason,
+                          todayClosing?.id,
+                          todayClosing?.closedByAccount,
+                          todayClosing?.closedByName
+                        );
+                      }}
                     />
                   )}
 
@@ -1643,14 +2573,35 @@ export default function App() {
                       onUpdatePrice={handleUpdatePrice}
                       showToast={showToast}
                       shopName={shopName}
+                      currentUser={currentUser}
                     />
                   )}
 
                   {activeTab === "dashboard" && canAccessDashboard && (
                     <DashboardReports
                       orders={orders}
+                      products={products}
+                      expenses={expenses}
+                      dailyClosings={dailyClosings}
+                      currentUser={currentUser}
                       shopName={shopName || "RTG-GEARX"}
-                      onRefreshOrders={() => triggerInstantCloudSync(100)}
+                      onRefreshOrders={() => handleSyncData()}
+                      onAddExpense={handleAddExpense}
+                      onUpdateExpense={handleUpdateExpense}
+                      onReopenClosedDay={handleReopenClosedDay}
+                    />
+                  )}
+
+                  {activeTab === "daily_reports" && (
+                    <DailyClosingReports
+                      dailyClosings={dailyClosings}
+                      expenses={expenses}
+                      currentUser={currentUser}
+                      shopName={shopName || "RTG-SYSTEM"}
+                      isRefreshing={isRefreshingClosings}
+                      onRefreshClosings={handleRefreshDailyClosings}
+                      onReopenClosedDay={handleReopenClosedDay}
+                      showToast={showToast}
                     />
                   )}
 
@@ -1741,7 +2692,14 @@ export default function App() {
 
       <LogoutModal
         isOpen={isLogoutOpen}
-        onConfirm={handleConfirmLogout}
+        orders={orders}
+        expenses={expenses}
+        dailyClosings={dailyClosings}
+        shopName={shopName}
+        currentUser={currentUser}
+        onNormalLogout={handleConfirmLogout}
+        onAddExpenseDuringClose={(data) => handleAddExpense(data)}
+        onCompleteDayClose={handleCompleteDayClose}
         onClose={() => setIsLogoutOpen(false)}
       />
 

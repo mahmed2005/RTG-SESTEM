@@ -18,8 +18,27 @@ export const DocumentViewerModal: React.FC = () => {
   useEffect(() => {
     return printService.subscribe((currentDoc) => {
       setDoc(currentDoc);
+      if (!currentDoc) {
+        setIsShareModalOpen(false);
+        setIsPrinting(false);
+      }
     });
   }, []);
+
+  useEffect(() => {
+    if (!doc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (isShareModalOpen) {
+          setIsShareModalOpen(false);
+        } else {
+          printService.closeDocument();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [doc, isShareModalOpen]);
 
   if (!doc) return null;
 
@@ -47,6 +66,7 @@ export const DocumentViewerModal: React.FC = () => {
 
   const handleClose = () => {
     soundFx.playClick();
+    setIsShareModalOpen(false);
     printService.closeDocument();
   };
 
@@ -66,12 +86,19 @@ export const DocumentViewerModal: React.FC = () => {
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[80] flex flex-col items-center justify-center p-2 sm:p-4">
+      <div
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !isShareModalOpen) {
+            handleClose();
+          }
+        }}
+        className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[80] flex flex-col items-center justify-center p-2 sm:p-4"
+      >
         <motion.div
           initial={{ opacity: 0, scale: 0.95, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 10 }}
-          className="bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#2c323f] rounded-2xl sm:rounded-3xl w-full max-w-5xl h-[94vh] flex flex-col shadow-2xl overflow-hidden"
+          className="bg-white dark:bg-[#121418] border border-slate-200 dark:border-[#2c323f] rounded-2xl sm:rounded-3xl w-full max-w-6xl h-[95vh] flex flex-col shadow-2xl overflow-hidden"
           dir="rtl"
         >
           {/* Header Bar */}
@@ -187,11 +214,11 @@ export const DocumentViewerModal: React.FC = () => {
           )}
 
           {/* Document Content View */}
-          <div className="flex-1 overflow-auto bg-slate-100 dark:bg-[#0d1015] p-2 sm:p-6 flex justify-center items-start">
+          <div className="flex-1 overflow-auto bg-slate-100 dark:bg-[#0d1015] p-3 sm:p-7 flex justify-center items-start">
             <div
               ref={documentContentRef}
               id="active-document-content"
-              className="w-full max-w-3xl bg-white text-slate-900 rounded-2xl shadow-lg border border-slate-200 p-4 sm:p-8 overflow-x-auto"
+              className="w-full max-w-4xl bg-white text-slate-900 rounded-2xl shadow-lg border border-slate-200 p-5 sm:p-9 overflow-x-auto"
             >
               <div
                 className="printable-document"

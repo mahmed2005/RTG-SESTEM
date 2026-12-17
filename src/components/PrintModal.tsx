@@ -240,7 +240,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ order, shopName, onClose
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.93, y: 15 }}
           transition={{ duration: 0.22, ease: "easeOut" }}
-          className="bg-white text-slate-900 rounded-3xl p-4 sm:p-5 w-full max-w-sm shadow-2xl border border-slate-200/80 space-y-3 max-h-[95vh] flex flex-col justify-between overflow-hidden"
+          className="bg-white text-slate-900 rounded-3xl p-5 sm:p-6 w-full max-w-md shadow-2xl border border-slate-200/80 space-y-3.5 max-h-[95vh] flex flex-col justify-between overflow-hidden"
         >
           {/* Header Controls: Printer Size Toggle & Title */}
           <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
@@ -460,14 +460,14 @@ export const PrintModal: React.FC<PrintModalProps> = ({ order, shopName, onClose
           )}
 
           {/* Action Buttons */}
-          <div className="space-y-2 pt-1">
-            <div className="grid grid-cols-3 gap-1.5">
+          <div className="space-y-2.5 pt-1">
+            <div className="grid grid-cols-3 gap-2">
               <motion.button
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.96 }}
                 disabled={isPrinting}
                 onClick={handlePrint}
-                className="bg-gradient-to-r from-[#c5834e] to-[#a6632f] hover:from-[#b5733e] hover:to-[#96531f] disabled:opacity-75 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1 cursor-pointer shadow-lg shadow-[#c5834e]/20 transition-all"
+                className="bg-gradient-to-r from-[#c5834e] to-[#a6632f] hover:from-[#b5733e] hover:to-[#96531f] disabled:opacity-75 text-white font-bold py-3 min-h-[42px] rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer shadow-lg shadow-[#c5834e]/20 transition-all"
               >
                 {isPrinting ? (
                   <>
@@ -486,7 +486,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ order, shopName, onClose
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.96 }}
                 onClick={handleExportPDF}
-                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1 cursor-pointer transition-all"
+                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold py-3 min-h-[42px] rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition-all"
               >
                 <i className="fa-solid fa-file-pdf"></i>
                 <span>حفظ PDF</span>
@@ -499,7 +499,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ order, shopName, onClose
                   soundFx.playClick();
                   setIsShareOpen(true);
                 }}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1 cursor-pointer transition-all shadow-md shadow-emerald-600/20"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 min-h-[42px] rounded-xl text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-md shadow-emerald-600/20"
                 title="مشاركة الفاتورة عبر واتساب وتطبيقات التواصل"
               >
                 <i className="fa-solid fa-share-nodes"></i>
@@ -512,7 +512,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ order, shopName, onClose
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.96 }}
                 onClick={handleCopyCode}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold py-2 rounded-xl text-xs flex items-center justify-center gap-1.5 border border-slate-300 cursor-pointer transition-all"
+                className="bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold py-2.5 min-h-[40px] rounded-xl text-xs flex items-center justify-center gap-1.5 border border-slate-300 cursor-pointer transition-all"
               >
                 <i className={`fa-solid ${copied ? "fa-check text-emerald-600" : "fa-copy"}`}></i>
                 <span>{copied ? "تم نسخ الكود ✓" : "نسخ رقم الفاتورة"}</span>
@@ -525,7 +525,7 @@ export const PrintModal: React.FC<PrintModalProps> = ({ order, shopName, onClose
                   soundFx.playClick();
                   onClose();
                 }}
-                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 rounded-xl text-xs cursor-pointer transition-all border border-slate-200 text-center"
+                className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 min-h-[40px] rounded-xl text-xs cursor-pointer transition-all border border-slate-200 text-center"
               >
                 إغلاق النافذة
               </motion.button>

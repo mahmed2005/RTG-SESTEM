@@ -951,7 +951,7 @@ export async function shareFileOrDownload(
 }
 
 /**
- * Generate beautifully formatted Arabic text for an Order to share via WhatsApp, Telegram, or SMS
+ * Generate beautifully formatted Arabic text for an Order to share via WhatsApp or SMS
  */
 export function generateOrderShareText(order: Order, shopName?: string): string {
   const store = shopName || "RTG-SYSTEM";
@@ -1050,14 +1050,6 @@ export function shareViaWhatsApp(text: string, phone?: string): void {
     url = `https://api.whatsapp.com/send?text=${encodedText}`;
   }
 
-  window.open(url, "_blank");
-}
-
-/**
- * Open Telegram share
- */
-export function shareViaTelegram(text: string): void {
-  const url = `https://t.me/share/url?text=${encodeURIComponent(text)}`;
   window.open(url, "_blank");
 }
 
@@ -1173,27 +1165,22 @@ export function isOrderBelongsToUser(
     cashier.includes("مدير المتجر");
   if (isOwnerInvoice) return false;
 
-  // Role: Employee (cashier)
+  // Blank cashier invoices are never exposed to an employee account
+  if (!cashier) return false;
+
+  // Role: Employee — match strictly against this employee's userTitle or username
   const title = (userTitle || "").trim().toLowerCase();
   const uname = (username || "").trim().toLowerCase();
   const clean = cashier.toLowerCase();
 
-  if (clean) {
-    if (
-      (title && (clean === title || clean.includes(title) || title.includes(clean))) ||
-      (uname && (clean === uname || clean.includes(uname) || uname.includes(clean))) ||
-      clean === "كاشير" ||
-      clean.includes("كاشير") ||
-      clean.includes("موظف")
-    ) {
-      return true;
-    }
-    return false;
+  if (title && (clean === title || clean.includes(title) || title.includes(clean))) {
+    return true;
+  }
+  if (uname && clean === uname) {
+    return true;
   }
 
-  // If cashierName is blank (synced from Google Sheet without column 14),
-  // allow the cashier to view today's invoices as long as it's not marked as owner invoice
-  return true;
+  return false;
 }
 
 /**
