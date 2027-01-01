@@ -1,0 +1,666 @@
+@import "tailwindcss";
+@variant dark (&:where(.dark, .dark *));
+
+:root {
+  --brand-bronze: #c57b42;
+  --brand-bronze-light: #d88b4f;
+  --brand-bronze-dark: #9c5928;
+  --brand-bronze-glow: rgba(197, 123, 66, 0.25);
+  --brand-silver: #94a3b8;
+  --brand-silver-light: #cbd5e1;
+  --brand-silver-dark: #475569;
+  --brand-charcoal: #121418;
+  --brand-surface: #181c22;
+  --brand-card: #1f232b;
+  --brand-border: #2c323f;
+}
+
+body {
+  font-family: 'Tajawal', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* Keep Arabic currency labels readable when they share a monospaced number style. */
+.font-mono {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", "Tajawal", "Noto Sans Arabic", Arial, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===================================================================
+   DARK MODE ARCHITECTURE (100% Consistent Dark Graphite Theme)
+   =================================================================== */
+html.dark {
+  color-scheme: dark;
+  background-color: #121418 !important;
+  color: #f1f5f9 !important;
+}
+
+html.dark body {
+  background-color: #121418 !important;
+  color: #f1f5f9 !important;
+}
+
+/* Sidebar & Desktop Navigation in Dark Mode */
+html.dark aside {
+  background-color: #161a20 !important;
+  border-color: #262c36 !important;
+  color: #e2e8f0 !important;
+}
+
+html.dark aside nav {
+  background-color: transparent !important;
+}
+
+html.dark header {
+  background-color: #181c24 !important;
+  border-color: #262c36 !important;
+  color: #f8fafc !important;
+}
+
+html.dark #mainNav {
+  background-color: #161a20 !important;
+  border-color: #262c36 !important;
+}
+
+html.dark .sidebar-footer {
+  background-color: #121418 !important;
+  border-color: #262c36 !important;
+}
+
+/* ===================================================================
+   LIGHT MODE ARCHITECTURE (100% Clean Light Theme)
+   =================================================================== */
+html.light {
+  color-scheme: light;
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+html.light body,
+body.light-mode {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+/* Sidebar & Desktop Navigation in Light Mode */
+html.light aside,
+body.light-mode aside {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  color: #1e293b !important;
+}
+
+html.light aside nav,
+body.light-mode aside nav {
+  background-color: transparent !important;
+}
+
+html.light header,
+body.light-mode header {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+html.light #mainNav,
+body.light-mode #mainNav {
+  background-color: #ffffff !important;
+  border-color: #e2e8f0 !important;
+}
+
+html.light .sidebar-footer {
+  background-color: #f8fafc !important;
+  border-color: #e2e8f0 !important;
+}
+
+/* Light Mode Overrides */
+html.light,
+html.light body,
+body.light-mode {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+/* Surfaces and Cards in Light Mode */
+html.light .bg-slate-950,
+body.light-mode .bg-slate-950 {
+  background-color: #f1f5f9 !important;
+}
+
+html.light .bg-slate-900,
+body.light-mode .bg-slate-900,
+html.light .bg-slate-900\/95,
+body.light-mode .bg-slate-900\/95,
+html.light .bg-slate-900\/90,
+body.light-mode .bg-slate-900\/90,
+html.light .bg-slate-900\/80,
+body.light-mode .bg-slate-900\/80 {
+  background-color: #ffffff !important;
+}
+
+html.light .bg-\[\#1e293b\],
+body.light-mode .bg-\[\#1e293b\],
+html.light .bg-\[\#131b2e\],
+body.light-mode .bg-\[\#131b2e\],
+html.light .bg-\[\#0b0f19\],
+body.light-mode .bg-\[\#0b0f19\],
+html.light .bg-\[\#121418\],
+body.light-mode .bg-\[\#121418\],
+html.light .bg-\[\#181c22\],
+body.light-mode .bg-\[\#181c22\],
+html.light .bg-\[\#1f232b\],
+body.light-mode .bg-\[\#1f232b\],
+html.light .bg-\[\#0b0e17\],
+body.light-mode .bg-\[\#0b0e17\] {
+  background-color: #ffffff !important;
+}
+
+html.light [class*="bg-[#090d16]"],
+body.light-mode [class*="bg-[#090d16]"],
+html.light [class*="bg-[#0d1015]"],
+body.light-mode [class*="bg-[#0d1015]"],
+html.light [class*="bg-[#0e1422]"],
+body.light-mode [class*="bg-[#0e1422]"],
+html.light [class*="bg-[#0f1217]"],
+body.light-mode [class*="bg-[#0f1217]"],
+html.light [class*="bg-[#0f1318]"],
+body.light-mode [class*="bg-[#0f1318]"],
+html.light [class*="bg-[#121829]"],
+body.light-mode [class*="bg-[#121829]"],
+html.light [class*="bg-[#14181f]"],
+body.light-mode [class*="bg-[#14181f]"],
+html.light [class*="bg-[#15181e]"],
+body.light-mode [class*="bg-[#15181e]"],
+html.light [class*="bg-[#16191f]"],
+body.light-mode [class*="bg-[#16191f]"],
+html.light [class*="bg-[#161b23]"],
+body.light-mode [class*="bg-[#161b23]"],
+html.light [class*="bg-[#161f30]"],
+body.light-mode [class*="bg-[#161f30]"],
+html.light [class*="bg-[#181d26]"],
+body.light-mode [class*="bg-[#181d26]"],
+html.light [class*="bg-[#1a1d24]"],
+body.light-mode [class*="bg-[#1a1d24]"],
+html.light [class*="bg-[#1a1f28]"],
+body.light-mode [class*="bg-[#1a1f28]"],
+html.light [class*="bg-[#1c222c]"],
+body.light-mode [class*="bg-[#1c222c]"],
+html.light [class*="bg-[#1e242c]"],
+body.light-mode [class*="bg-[#1e242c]"],
+html.light [class*="bg-[#1f242e]"],
+body.light-mode [class*="bg-[#1f242e]"],
+html.light [class*="bg-[#20252e]"],
+body.light-mode [class*="bg-[#20252e]"],
+html.light [class*="bg-[#222731]"],
+body.light-mode [class*="bg-[#222731]"],
+html.light [class*="bg-[#252a35]"],
+body.light-mode [class*="bg-[#252a35]"],
+html.light [class*="bg-[#252c36]"],
+body.light-mode [class*="bg-[#252c36]"],
+html.light [class*="bg-[#262b35]"],
+body.light-mode [class*="bg-[#262b35]"],
+html.light [class*="bg-[#28303e]"],
+body.light-mode [class*="bg-[#28303e]"],
+html.light [class*="bg-[#29303e]"],
+body.light-mode [class*="bg-[#29303e]"],
+html.light [class*="bg-[#2b323f]"],
+body.light-mode [class*="bg-[#2b323f]"] {
+  background-color: #ffffff !important;
+}
+
+html.light [class~="bg-slate-800"],
+body.light-mode [class~="bg-slate-800"],
+html.light [class~="bg-slate-800/60"],
+body.light-mode [class~="bg-slate-800/60"],
+html.light [class~="bg-slate-800/80"],
+body.light-mode [class~="bg-slate-800/80"] {
+  background-color: #f1f5f9 !important;
+}
+
+/* Text in Light Mode - except on buttons, badges, and colored pills */
+html.light h1:not([class*="btn"]):not([class*="bg-"]),
+html.light h2:not([class*="btn"]):not([class*="bg-"]),
+html.light h3:not([class*="btn"]):not([class*="bg-"]),
+html.light h4:not([class*="btn"]):not([class*="bg-"]),
+html.light p.text-white,
+html.light span.text-white:not([class*="badge"]):not([class*="btn"]):not([class*="bg-"]),
+body.light-mode p.text-white {
+  color: #0f172a;
+}
+
+/* Keep white text on colored actions while letting light mode correct dark surfaces. */
+.btn-brand-bronze,
+.btn-brand-silver,
+[class*="bg-red-"] .text-white,
+[class*="bg-emerald-"] .text-white,
+[class*="bg-amber-"] .text-white,
+.bg-red-600,
+.bg-emerald-600,
+.bg-amber-500,
+.bg-\[\#c5834e\],
+.bg-\[\#c57b42\],
+.badge-white {
+  color: #ffffff !important;
+}
+
+html.light .landing-screen h1:not([class*="btn"]):not([class*="bg-"]),
+html.light .landing-screen h2:not([class*="btn"]):not([class*="bg-"]),
+html.light .landing-screen h3:not([class*="btn"]):not([class*="bg-"]),
+html.light .landing-screen h4:not([class*="btn"]):not([class*="bg-"]),
+html.light .landing-screen p.text-white,
+html.light .landing-screen span.text-white:not([class*="bg-"]):not([class*="btn"]),
+html.light .landing-screen strong.text-white,
+body.light-mode .landing-screen h1:not([class*="btn"]):not([class*="bg-"]),
+body.light-mode .landing-screen h2:not([class*="btn"]):not([class*="bg-"]),
+body.light-mode .landing-screen h3:not([class*="btn"]):not([class*="bg-"]),
+body.light-mode .landing-screen h4:not([class*="btn"]):not([class*="bg-"]),
+body.light-mode .landing-screen p.text-white,
+body.light-mode .landing-screen span.text-white:not([class*="bg-"]):not([class*="btn"]),
+body.light-mode .landing-screen strong.text-white {
+  color: #0f172a !important;
+}
+
+html.light .landing-screen .landing-plan-launch,
+body.light-mode .landing-screen .landing-plan-launch {
+  background: linear-gradient(135deg, #ffffff, #f1f5f9) !important;
+  border-color: rgba(197, 131, 78, 0.55) !important;
+}
+
+html.light .landing-screen .landing-plan-card-popular,
+body.light-mode .landing-screen .landing-plan-card-popular {
+  background: #fffaf5 !important;
+}
+
+html.light .text-white,
+body.light-mode .text-white {
+  color: #0f172a !important;
+}
+
+html.light .btn-brand-bronze.text-white,
+body.light-mode .btn-brand-bronze.text-white,
+html.light .social-btn.text-white,
+body.light-mode .social-btn.text-white,
+html.light .badge-white.text-white,
+body.light-mode .badge-white.text-white,
+html.light [class*="bg-red-"].text-white,
+body.light-mode [class*="bg-red-"].text-white,
+html.light [class*="bg-emerald-"].text-white,
+body.light-mode [class*="bg-emerald-"].text-white,
+html.light [class*="bg-amber-"].text-white,
+body.light-mode [class*="bg-amber-"].text-white,
+html.light [class*="bg-gradient-to-r"].text-white,
+body.light-mode [class*="bg-gradient-to-r"].text-white,
+html.light [class*="bg-gradient-to-br"].text-white,
+body.light-mode [class*="bg-gradient-to-br"].text-white,
+html.light [class*="bg-[#c"].text-white,
+body.light-mode [class*="bg-[#c"].text-white {
+  color: #ffffff !important;
+}
+
+html.light .text-slate-100,
+body.light-mode .text-slate-100,
+html.light .text-slate-200,
+body.light-mode .text-slate-200 {
+  color: #1e293b !important;
+}
+
+html.light .text-slate-300,
+body.light-mode .text-slate-300 {
+  color: #334155 !important;
+}
+
+html.light .text-slate-400,
+body.light-mode .text-slate-400 {
+  color: #64748b !important;
+}
+
+html.light .text-slate-500,
+body.light-mode .text-slate-500 {
+  color: #64748b !important;
+}
+
+/* Borders in Light Mode */
+html.light .border-slate-800,
+body.light-mode .border-slate-800,
+html.light .border-slate-700,
+body.light-mode .border-slate-700 {
+  border-color: #e2e8f0 !important;
+}
+
+/* Form Inputs in Light Mode */
+html.light input,
+body.light-mode input,
+html.light select,
+body.light-mode select,
+html.light textarea,
+body.light-mode textarea {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
+html.light input::placeholder,
+body.light-mode input::placeholder,
+html.light textarea::placeholder,
+body.light-mode textarea::placeholder {
+  color: #94a3b8 !important;
+}
+
+/* Hover States in Light Mode */
+html.light .hover\:bg-slate-800:hover,
+body.light-mode .hover\:bg-slate-800:hover {
+  background-color: #f1f5f9 !important;
+}
+
+html.light .hover\:bg-slate-700:hover,
+body.light-mode .hover\:bg-slate-700:hover {
+  background-color: #e2e8f0 !important;
+}
+
+/* Shadows in Light Mode */
+html.light .shadow-sm,
+body.light-mode .shadow-sm {
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05) !important;
+}
+
+html.light .shadow-md,
+body.light-mode .shadow-md,
+html.light .shadow-xl,
+body.light-mode .shadow-xl,
+html.light .shadow-2xl,
+body.light-mode .shadow-2xl {
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.03) !important;
+}
+
+/* Brand Buttons & Accents */
+.btn-brand-bronze {
+  background: linear-gradient(135deg, #c57b42 0%, #a25c27 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(197, 123, 66, 0.35);
+  transition: all 0.2s ease;
+}
+
+.btn-brand-bronze:hover {
+  background: linear-gradient(135deg, #d88b4f 0%, #b36830 100%);
+  box-shadow: 0 6px 20px rgba(197, 123, 66, 0.45);
+  transform: translateY(-1px);
+}
+
+.btn-brand-bronze:active {
+  transform: scale(0.98);
+}
+
+.btn-brand-silver {
+  background: linear-gradient(135deg, #475569 0%, #334155 100%);
+  color: #f1f5f9;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  transition: all 0.2s ease;
+}
+
+.btn-brand-silver:hover {
+  background: linear-gradient(135deg, #64748b 0%, #475569 100%);
+}
+
+/* Scrollbar styling */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 9999px;
+}
+body.light-mode ::-webkit-scrollbar-thumb,
+html.light ::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+}
+
+/* Number Inputs without spinners */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Micro-interactions */
+.btn-press:active {
+  transform: scale(0.98);
+}
+.card-hover {
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.card-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px -4px rgba(15, 23, 42, 0.15);
+}
+
+/* Animations */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-fadeInUp {
+  animation: fadeInUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes pulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 15px rgba(197, 131, 78, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 25px rgba(197, 131, 78, 0.6);
+  }
+}
+
+.glow-brand {
+  animation: pulseGlow 3s infinite ease-in-out;
+}
+
+/* Print style - Robust for Mobile & Desktop */
+@media print {
+  @page {
+    margin: 6mm;
+    size: auto;
+  }
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+    color: #000 !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+  /* Remove overlay dark backgrounds and modal constraints when printing */
+  .fixed, [class*="backdrop-blur"] {
+    background: transparent !important;
+    backdrop-filter: none !important;
+    position: static !important;
+    inset: auto !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+  body * {
+    visibility: hidden !important;
+  }
+  /* Show receipt or printable document area clearly */
+  #printable-receipt, #printable-receipt *,
+  #rtg-printable-area, #rtg-printable-area *,
+  .printable-document, .printable-document * {
+    visibility: visible !important;
+  }
+  #printable-receipt {
+    position: absolute !important;
+    left: 0 !important;
+    right: 0 !important;
+    top: 0 !important;
+    margin: 0 auto !important;
+    width: 80mm !important;
+    max-width: 100% !important;
+    background: white !important;
+    color: black !important;
+    padding: 4mm !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+  #rtg-printable-area {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 6mm !important;
+    background: white !important;
+    color: black !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+}
+
+/* ===================================================================
+   EXTENDED THEME MODES: WARM, MIDNIGHT NAVY, HIGH CONTRAST
+   =================================================================== */
+
+/* 1. WARM / SEPIA MODE (Eye-friendly cream palette for long shifts) */
+html[data-theme="warm"],
+html[data-theme="warm"] body {
+  background-color: #f6efe2 !important;
+  color: #2b2116 !important;
+}
+html[data-theme="warm"] aside,
+html[data-theme="warm"] header,
+html[data-theme="warm"] #mainNav {
+  background-color: #fbf6ec !important;
+  border-color: #e4d5bc !important;
+  color: #2b2116 !important;
+}
+html[data-theme="warm"] .sidebar-footer {
+  background-color: #f2e8d7 !important;
+  border-color: #e4d5bc !important;
+}
+html[data-theme="warm"] .bg-white,
+html[data-theme="warm"] [class~="bg-slate-50"] {
+  background-color: #fffbf3 !important;
+}
+html[data-theme="warm"] [class~="bg-slate-100"] {
+  background-color: #f0e6d5 !important;
+}
+html[data-theme="warm"] [class~="border-slate-200"],
+html[data-theme="warm"] [class~="border-slate-100"] {
+  border-color: #e4d5bc !important;
+}
+
+/* 2. MIDNIGHT NAVY MODE (Deep refined blue-black night palette) */
+html[data-theme="navy"],
+html[data-theme="navy"] body {
+  background-color: #091120 !important;
+  color: #e6eefc !important;
+}
+html[data-theme="navy"] aside,
+html[data-theme="navy"] header,
+html[data-theme="navy"] #mainNav {
+  background-color: #0d172b !important;
+  border-color: #1c2d4f !important;
+  color: #e6eefc !important;
+}
+html[data-theme="navy"] .sidebar-footer {
+  background-color: #080f1d !important;
+  border-color: #1c2d4f !important;
+}
+html[data-theme="navy"] .dark\:bg-slate-900,
+html[data-theme="navy"] [class~="dark:bg-[#121418]"] {
+  background-color: #101c33 !important;
+}
+html[data-theme="navy"] .dark\:bg-slate-950 {
+  background-color: #0b1426 !important;
+}
+html[data-theme="navy"] .dark\:border-slate-800,
+html[data-theme="navy"] .dark\:border-slate-700 {
+  border-color: #1f3257 !important;
+}
+
+/* 3. HIGH CONTRAST MODE (Pure black & crisp white borders for bright light) */
+html[data-theme="contrast"],
+html[data-theme="contrast"] body {
+  background-color: #000000 !important;
+  color: #ffffff !important;
+}
+html[data-theme="contrast"] aside,
+html[data-theme="contrast"] header,
+html[data-theme="contrast"] #mainNav,
+html[data-theme="contrast"] .sidebar-footer {
+  background-color: #050505 !important;
+  border-color: #52525b !important;
+  color: #ffffff !important;
+}
+html[data-theme="contrast"] .dark\:bg-slate-900,
+html[data-theme="contrast"] [class~="dark:bg-[#121418]"] {
+  background-color: #0b0b0c !important;
+}
+html[data-theme="contrast"] .dark\:bg-slate-950 {
+  background-color: #000000 !important;
+}
+html[data-theme="contrast"] .dark\:border-slate-800,
+html[data-theme="contrast"] .dark\:border-slate-700 {
+  border-color: #6b7280 !important;
+}
+html[data-theme="contrast"] .dark\:text-slate-400,
+html[data-theme="contrast"] .dark\:text-slate-300 {
+  color: #e4e4e7 !important;
+}
+
+/* 4. BRAND LOGO MODE (Signature RTG Bronze, Obsidian Charcoal & Silver) */
+html[data-theme="brand"],
+html[data-theme="brand"] body {
+  background: radial-gradient(circle at top right, #231912 0%, #14100d 45%, #0d0b09 100%) !important;
+  color: #f4ebe1 !important;
+}
+html[data-theme="brand"] aside,
+html[data-theme="brand"] header,
+html[data-theme="brand"] #mainNav {
+  background-color: #18130f !important;
+  border-color: #3d2a1c !important;
+  color: #f4ebe1 !important;
+}
+html[data-theme="brand"] .sidebar-footer {
+  background-color: #120e0b !important;
+  border-color: #3d2a1c !important;
+}
+html[data-theme="brand"] .dark\:bg-slate-900,
+html[data-theme="brand"] [class~="dark:bg-[#121418]"] {
+  background-color: #1d1611 !important;
+}
+html[data-theme="brand"] .dark\:bg-slate-950 {
+  background-color: #130f0c !important;
+}
+html[data-theme="brand"] .dark\:border-slate-800,
+html[data-theme="brand"] .dark\:border-slate-700 {
+  border-color: #4a3322 !important;
+}
+html[data-theme="brand"] .dark\:text-slate-400 {
+  color: #c2afa0 !important;
+}
+html[data-theme="brand"] .dark\:text-slate-300 {
+  color: #dfd1c5 !important;
+}

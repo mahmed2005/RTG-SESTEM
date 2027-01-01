@@ -1,0 +1,27 @@
+{
+  "name": "RTG-SYSTEM - منظومة إدارة المتاجر",
+  "short_name": "RTG-SYSTEM",
+  "description": "منظومة متكاملة لإدارة مبيعات المتاجر، الكاشير، المخزن، الفواتير، والتوصيل",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#121418",
+  "theme_color": "#c57b42",
+  "icons": [
+    {
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./favicon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
