@@ -2,7 +2,7 @@ import { StoreSubscriber, SubscriptionPlan } from "../types";
 import { safeStorage } from "../utils/storage";
 
 export const DEFAULT_ADMIN_PASSWORD = "";
-export const DEFAULT_MASTER_SCRIPT_URL = "";
+export const DEFAULT_MASTER_SCRIPT_URL = String((import.meta as any).env?.VITE_MASTER_SCRIPT_URL || "").trim();
 export const MASTER_SCRIPT_STORAGE_KEY = "rtg_master_cloud_script_url";
 export const ADMIN_PASSWORD_STORAGE_KEY = "rtg_admin_master_password";
 export const SUBSCRIBERS_STORAGE_KEY = "rtg_subscribers_master_list";
@@ -165,7 +165,7 @@ export function setAdminPassword(_newPass: string): void {
 export function getMasterScriptUrl(): string {
   const saved = safeStorage.getItem(MASTER_SCRIPT_STORAGE_KEY);
   if (saved && saved.trim()) return saved.trim();
-  return "";
+ return DEFAULT_MASTER_SCRIPT_URL;
 }
 
 export function setMasterScriptUrl(url: string): void {
